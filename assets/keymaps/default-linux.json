@@ -1707,4 +1707,10 @@
       "right": ["tabular_data::MoveFocusedCell", { "direction": "right" }],
     },
   },
+  {
+    "context": "AnonymousApex > Editor && mode == full",
+    "bindings": {
+      "ctrl-enter": "salesforce::RunAnonymousApex",
+    },
+  },
 ]
