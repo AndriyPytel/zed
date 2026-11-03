@@ -2889,13 +2889,24 @@ impl Workspace {
     }
 
     /// The right tool-window stripe, rendered by `MultiWorkspace` at the window edge so it sits outside the threads sidebar.
-    pub fn render_right_stripe(&self, window: &Window, cx: &App) -> AnyElement {
+    pub fn render_right_stripe(
+        &self,
+        sessions_button: AnyElement,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         v_flex()
             .h_full()
             .pt(ui::utils::platform_title_bar_height(window))
             .w(px(40.))
             .flex_none()
             .bg(cx.theme().colors().status_bar_background)
+            .child(
+                v_flex()
+                    .py_1p5()
+                    .items_center()
+                    .child(sessions_button),
+            )
             .child(self.right_dock_buttons.clone())
             .into_any_element()
     }

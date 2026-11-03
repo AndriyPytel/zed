@@ -427,6 +427,28 @@ impl MultiWorkspace {
         !DisableAiSettings::get_global(cx).disable_ai && AgentSettings::get_global(cx).enabled
     }
 
+    fn render_sessions_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.sidebar_open();
+        div()
+            .rounded_lg()
+            .when(open, |this| this.bg(cx.theme().colors().element_active))
+            .child(
+                IconButton::new("agent-sessions", IconName::ZedAssistant)
+                    .icon_size(IconSize::Custom(rems_from_px(20.)))
+                    .shape(ui::IconButtonShape::Square)
+                    .size(ButtonSize::Large)
+                    .icon_color(Color::Default)
+                    .selected_icon_color(Color::Default)
+                    .toggle_state(open)
+                    .aria_label("Agent Sessions")
+                    .tooltip(ui::Tooltip::text("Agent Sessions"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_sidebar(window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
     pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.multi_workspace_enabled(cx) {
             return;
@@ -2007,6 +2029,7 @@ impl Render for MultiWorkspace {
         let multi_workspace_enabled = self.multi_workspace_enabled(cx);
         let sidebar_side = self.sidebar_side(cx);
         let sidebar_on_right = sidebar_side == SidebarSide::Right;
+        let sessions_button = self.render_sessions_button(cx);
 
         let sidebar: Option<AnyElement> = if multi_workspace_enabled && self.sidebar_open() {
             self.sidebar.as_ref().map(|sidebar_handle| {
@@ -2188,7 +2211,11 @@ impl Render for MultiWorkspace {
                         .child(self.workspace().clone()),
                 )
                 .children(right_sidebar)
-                .child(self.workspace().read(cx).render_right_stripe(window, cx))
+                .child(self.workspace().read(cx).render_right_stripe(
+                    sessions_button,
+                    window,
+                    cx,
+                ))
                 .child(self.workspace().read(cx).modal_layer.clone())
                 .children(self.sidebar_overlay.as_ref().map(|view| {
                     deferred(div().absolute().size_full().inset_0().occlude().child(

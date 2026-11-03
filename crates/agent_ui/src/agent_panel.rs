@@ -365,10 +365,13 @@ pub fn init(cx: &mut App) {
             workspace
                 .register_action(|workspace, _: &NewThread, window, cx| {
                     if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
-                        panel.update(cx, |panel, cx| {
-                            panel.new_thread_with_workspace(Some(workspace), window, cx)
-                        });
-                        workspace.focus_panel::<AgentPanel>(window, cx);
+                        let opens_terminal = panel
+                            .update(cx, |panel, cx| {
+                                panel.new_thread_with_workspace(Some(workspace), window, cx)
+                            });
+                        if opens_terminal {
+                            workspace.focus_panel::<AgentPanel>(window, cx);
+                        }
                     }
                 })
                 .register_action(|workspace, _: &NewTerminalThread, window, cx| {
@@ -1777,11 +1780,69 @@ impl AgentPanel {
         workspace: Option<&Workspace>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.should_create_terminal_for_new_entry(cx) {
             self.new_terminal(workspace, AgentThreadSource::AgentPanel, window, cx);
+            true
         } else {
-            self.activate_new_thread(true, AgentThreadSource::AgentPanel, window, cx);
+            self.open_new_thread_in_tab(AgentThreadSource::AgentPanel, window, cx);
+            false
+        }
+    }
+
+    pub fn open_new_thread_in_tab(
+        &mut self,
+        source: AgentThreadSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ThreadId> {
+        self.activate_new_thread(false, source, window, cx);
+        self.open_active_thread_in_tab(window, cx)
+    }
+
+    fn open_active_thread_in_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ThreadId> {
+        let conversation_view = self.active_conversation_view().cloned()?;
+        let thread_id = conversation_view.read(cx).thread_id;
+        self.open_thread_in_center(conversation_view, window, cx);
+        self.close_dock(window, cx);
+        Some(thread_id)
+    }
+
+    fn close_dock(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        window.defer(cx, move |window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.close_panel::<AgentPanel>(window, cx);
+            });
+        });
+    }
+
+    fn redirect_dock_to_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        if self.active_conversation_view().is_none() {
+            return;
+        }
+        let existing = workspace
+            .read(cx)
+            .items_of_type::<ConversationItem>(cx)
+            .last();
+        if let Some(item) = existing {
+            window.defer(cx, move |window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.activate_item(&item, true, true, window, cx);
+                });
+            });
+            self.close_dock(window, cx);
+        } else {
+            self.open_active_thread_in_tab(window, cx);
         }
     }
 
@@ -1946,7 +2007,7 @@ impl AgentPanel {
         }
 
         self.selected_agent = action.agent.clone().into();
-        self.activate_new_thread(true, AgentThreadSource::AgentPanel, window, cx);
+        self.open_new_thread_in_tab(AgentThreadSource::AgentPanel, window, cx);
     }
 
     fn set_selected_agent_and_persist(&mut self, agent: Agent, cx: &mut Context<Self>) {
@@ -5219,6 +5280,7 @@ impl Panel for AgentPanel {
         self.is_active = active;
         if active {
             self.ensure_thread_initialized(window, cx);
+            self.redirect_dock_to_tab(window, cx);
         }
     }
 
@@ -6047,8 +6109,7 @@ impl AgentPanel {
                                                 {
                                                     panel.update(cx, |panel, cx| {
                                                         panel.selected_agent = Agent::NativeAgent;
-                                                        panel.activate_new_thread(
-                                                            true,
+                                                        panel.open_new_thread_in_tab(
                                                             AgentThreadSource::AgentPanel,
                                                             window,
                                                             cx,

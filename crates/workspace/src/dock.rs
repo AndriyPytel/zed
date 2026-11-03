@@ -1422,6 +1422,10 @@ impl Render for PanelButtons {
             .iter()
             .enumerate()
             .filter_map(|(i, entry)| {
+                let name = entry.panel.persistent_name();
+                if vertical && name == "AgentPanel" {
+                    return None;
+                }
                 let icon = entry.panel.icon(window, cx)?;
                 let icon_tooltip = entry
                     .panel
@@ -1430,7 +1434,6 @@ impl Render for PanelButtons {
                         anyhow::anyhow!("can't render a panel button without an icon tooltip")
                     })
                     .log_err()?;
-                let name = entry.panel.persistent_name();
                 let panel = entry.panel.clone();
                 let supports_flexible = panel.supports_flexible_size(cx);
                 let currently_flexible = panel.has_flexible_size(window, cx);

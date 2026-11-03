@@ -7107,10 +7107,8 @@ impl Sidebar {
         let draft_id = workspace.update(cx, |workspace, cx| {
             let panel = workspace.panel::<AgentPanel>(cx)?;
             let draft_id = panel.update(cx, |panel, cx| {
-                panel.activate_new_thread(true, AgentThreadSource::Sidebar, window, cx);
-                panel.active_thread_id(cx)
+                panel.open_new_thread_in_tab(AgentThreadSource::Sidebar, window, cx)
             });
-            workspace.focus_panel::<AgentPanel>(window, cx);
             draft_id
         });
 
@@ -7491,6 +7489,26 @@ impl Sidebar {
                     .when(no_open_projects, |this| this.justify_end())
                     .children(Self::render_right_window_controls(window, cx))
             })
+    }
+
+    fn render_sessions_title(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .px_2()
+            .py_1()
+            .justify_between()
+            .border_b_1()
+            .border_color(cx.theme().colors().border_variant)
+            .child(Label::new("Agent Sessions").size(LabelSize::Small))
+            .child(
+                Button::new("new-session", "New Session")
+                    .start_icon(Icon::new(IconName::Plus).size(IconSize::Small))
+                    .label_size(LabelSize::Small)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(workspace) = this.active_workspace(cx) {
+                            this.create_new_entry(&workspace, window, cx);
+                        }
+                    })),
+            )
     }
 
     fn render_left_window_controls(window: &Window, cx: &mut App) -> Option<AnyElement> {
@@ -8083,6 +8101,9 @@ impl Render for Sidebar {
             .map(|this| match &self.view {
                 SidebarView::ThreadList => this
                     .child(self.render_sidebar_header(no_open_projects, window, cx))
+                    .when(!no_open_projects, |this| {
+                        this.child(self.render_sessions_title(cx))
+                    })
                     .map(|this| {
                         if no_open_projects {
                             this.child(self.render_empty_state(cx))
