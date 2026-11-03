@@ -818,6 +818,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "apex_assist"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "collections",
+ "editor",
+ "gpui",
+ "language",
+ "lsp",
+ "project",
+ "serde",
+ "serde_json",
+ "smol",
+ "text",
+ "util",
+]
+
+[[package]]
 name = "approx"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -22872,6 +22890,7 @@ dependencies = [
  "gpui",
  "schemars 1.0.4",
  "serde",
+ "serde_json",
  "util",
 ]
 

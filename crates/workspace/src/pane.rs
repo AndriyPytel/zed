@@ -3319,8 +3319,20 @@ impl Pane {
 
                             let entry_id = entry.to_proto();
 
+                            let salesforce_path = entry_abs_path
+                                .as_deref()
+                                .filter(|path| zed_actions::salesforce::is_package_file(path))
+                                .map(|path| path.to_string_lossy().into_owned());
                             menu = menu
                                 .separator()
+                                .when_some(salesforce_path, |menu, path| {
+                                    menu.submenu("Salesforce", move |menu, _, _| {
+                                        menu.action("Compare with Server", Box::new(zed_actions::salesforce::ComparePath { path: path.clone() }))
+                                            .action("Deploy to Server", Box::new(zed_actions::salesforce::DeployFile { path: path.clone() }))
+                                            .action("Retrieve from Server", Box::new(zed_actions::salesforce::RetrieveFile { path: path.clone() }))
+                                            .action("Open in Org", Box::new(zed_actions::salesforce::OpenInOrg { path: path.clone() }))
+                                    })
+                                })
                                 .when_some(entry_abs_path, |menu, abs_path| {
                                     menu.entry(
                                         "Copy Path",

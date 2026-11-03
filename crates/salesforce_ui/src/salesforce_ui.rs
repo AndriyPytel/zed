@@ -11,6 +11,7 @@ pub mod open_org;
 pub mod query_result;
 pub mod record_id;
 pub mod scope;
+mod new_component;
 mod scope_modal;
 pub mod results_table;
 pub mod sf;
@@ -104,6 +105,12 @@ fn register_transfer_actions(workspace: &mut Workspace) {
     workspace.register_action(|workspace, action: &zed_actions::salesforce::ComparePath, window, cx| {
         scope_modal::compare_with_server(workspace, PathBuf::from(&action.path), window, cx);
     });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::DeployFile, window, cx| {
+        scope_modal::deploy_file(workspace, PathBuf::from(&action.path), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::RetrieveFile, window, cx| {
+        scope_modal::retrieve_file(workspace, PathBuf::from(&action.path), window, cx);
+    });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::DeletePath, window, cx| {
         scope_modal::delete_from_server(workspace, PathBuf::from(&action.path), window, cx);
     });
@@ -120,6 +127,27 @@ fn register_transfer_actions(workspace: &mut Workspace) {
             }
         })
         .detach();
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::NewApexClass, window, cx| {
+        new_component::open(workspace, new_component::Kind::ApexClass, action.directory.clone(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::NewApexTrigger, window, cx| {
+        new_component::open(workspace, new_component::Kind::ApexTrigger, action.directory.clone(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::NewLwc, window, cx| {
+        new_component::open(workspace, new_component::Kind::Lwc, action.directory.clone(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::NewAuraComponent, window, cx| {
+        new_component::open(workspace, new_component::Kind::Aura, action.directory.clone(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::NewVisualforcePage, window, cx| {
+        new_component::open(workspace, new_component::Kind::VisualforcePage, action.directory.clone(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::NewVisualforceComponent, window, cx| {
+        new_component::open(workspace, new_component::Kind::VisualforceComponent, action.directory.clone(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::NewApexTestClass, window, cx| {
+        new_component::open(workspace, new_component::Kind::ApexTestClass, action.directory.clone(), window, cx);
     });
     workspace.register_action(|workspace, _: &PushMetadata, window, cx| {
         let root = panel_kit::working_directory(workspace.project(), cx);

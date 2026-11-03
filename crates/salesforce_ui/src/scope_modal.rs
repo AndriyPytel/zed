@@ -128,29 +128,103 @@ pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mu
     .detach();
 }
 
+async fn lookup_component(root: &std::path::Path, path: PathBuf) -> anyhow::Result<(Vec<crate::scope::Key>, String)> {
+    let keys = components_for_paths(root, &[path]).await?;
+    anyhow::ensure!(!keys.is_empty(), "Not a Salesforce component");
+    let orgs = load_orgs(root).await?;
+    let org = orgs
+        .default
+        .and_then(|index| orgs.orgs.get(index).cloned())
+        .ok_or_else(|| anyhow::anyhow!("No default org"))?;
+    Ok((keys, org.username))
+}
+
+fn source_root_of(root: &std::path::Path, path: &std::path::Path) -> String {
+    package_dirs(root)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|dir| path.starts_with(root.join(dir)))
+        .unwrap_or_default()
+}
+
+pub fn deploy_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    let root = working_directory(workspace.project(), cx);
+    let weak = cx.entity().downgrade();
+    cx.spawn_in(window, async move |_, cx| {
+        let lookup = {
+            let (root, path) = (root.clone(), path);
+            cx.background_spawn(async move { lookup_component(&root, path).await }).await
+        };
+        weak.update_in(cx, |workspace, window, cx| match lookup {
+            Ok((keys, username)) => {
+                let job = Job::Deploy { keys, options: DeployOptions::default(), username };
+                start_job(cx.entity().downgrade(), root, "Salesforce: Deploy", job, window, cx);
+            }
+            Err(error) => workspace
+                .show_toast(Toast::new(NotificationId::unique::<CompareToast>(), error.to_string()), cx),
+        })
+        .log_err();
+    })
+    .detach();
+}
+
+pub fn retrieve_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    let root = working_directory(workspace.project(), cx);
+    let weak = cx.entity().downgrade();
+    cx.spawn_in(window, async move |_, cx| {
+        let source_root = source_root_of(&root, &path);
+        let lookup = {
+            let (root, path) = (root.clone(), path);
+            cx.background_spawn(async move { lookup_component(&root, path).await }).await
+        };
+        let (keys, username) = match lookup {
+            Ok(found) => found,
+            Err(error) => {
+                weak.update(cx, |workspace, cx| {
+                    workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), error.to_string()), cx)
+                })
+                .log_err();
+                return;
+            }
+        };
+        let detail = keys.iter().map(|(kind, name)| format!("{kind}: {name}")).collect::<Vec<_>>().join("\n");
+        let answer = weak
+            .update_in(cx, |_, window, cx| {
+                window.prompt(
+                    PromptLevel::Warning,
+                    &format!("Retrieve from {username} and overwrite local files?"),
+                    Some(&detail),
+                    &["Retrieve", "Cancel"],
+                    cx,
+                )
+            })
+            .log_err();
+        if let Some(answer) = answer
+            && answer.await.log_err() == Some(0)
+        {
+            weak.update_in(cx, |_, window, cx| {
+                let job = Job::Retrieve { keys, username, source_root };
+                start_job(cx.entity().downgrade(), root, "Salesforce: Retrieve", job, window, cx);
+            })
+            .log_err();
+        }
+    })
+    .detach();
+}
+
 pub fn delete_from_server(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
     let root = working_directory(workspace.project(), cx);
     let weak = cx.entity().downgrade();
     cx.spawn_in(window, async move |_, cx| {
         let lookup = {
-            let root = root.clone();
-            cx.background_spawn(async move {
-                let keys = components_for_paths(&root, &[path]).await?;
-                let orgs = load_orgs(&root).await?;
-                let org = orgs
-                    .default
-                    .and_then(|index| orgs.orgs.get(index).cloned())
-                    .ok_or_else(|| anyhow::anyhow!("No default org"))?;
-                anyhow::Ok((keys, org.username))
-            })
-            .await
+            let (root, path) = (root.clone(), path);
+            cx.background_spawn(async move { lookup_component(&root, path).await }).await
         };
         let (keys, username) = match lookup {
-            Ok((keys, username)) if !keys.is_empty() => (keys, username),
-            other => {
-                let message = other.err().map(|error| error.to_string()).unwrap_or_else(|| "Not a Salesforce component".into());
+            Ok(found) => found,
+            Err(error) => {
                 weak.update(cx, |workspace, cx| {
-                    workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), message), cx)
+                    workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), error.to_string()), cx)
                 })
                 .log_err();
                 return;

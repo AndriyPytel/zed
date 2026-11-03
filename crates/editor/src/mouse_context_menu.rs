@@ -200,6 +200,10 @@ pub fn deploy_context_menu(
 
         let focus = window.focused(cx);
         let has_reveal_target = editor.target_file(cx).is_some();
+        let salesforce_path = editor
+            .target_file_abs_path(cx)
+            .filter(|path| zed_actions::salesforce::is_package_file(path))
+            .map(|path| path.to_string_lossy().into_owned());
         let has_selections = editor
             .selections
             .all::<PointUtf16>(&display_map)
@@ -299,6 +303,14 @@ pub fn deploy_context_menu(
                 .action("Copy", Box::new(Copy))
                 .action("Copy and Trim", Box::new(CopyAndTrim))
                 .action("Paste", Box::new(Paste))
+                .when_some(salesforce_path, |builder, path| {
+                    builder.separator().submenu("Salesforce", move |menu, _, _| {
+                        menu.action("Compare with Server", Box::new(zed_actions::salesforce::ComparePath { path: path.clone() }))
+                            .action("Deploy to Server", Box::new(zed_actions::salesforce::DeployFile { path: path.clone() }))
+                            .action("Retrieve from Server", Box::new(zed_actions::salesforce::RetrieveFile { path: path.clone() }))
+                            .action("Open in Org", Box::new(zed_actions::salesforce::OpenInOrg { path: path.clone() }))
+                    })
+                })
                 .separator()
                 .action_disabled_when(
                     !has_reveal_target,

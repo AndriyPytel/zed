@@ -1038,4 +1038,92 @@ pub mod salesforce {
     pub struct ComparePath {
         pub path: String,
     }
+
+    /// Deploys the component of a file to the default org without asking for a scope.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct DeployFile {
+        pub path: String,
+    }
+
+    /// Retrieves the component of a file from the default org, overwriting local files after confirmation.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct RetrieveFile {
+        pub path: String,
+    }
+
+    /// True when the file lies inside a package directory of an sfdx project.
+    pub fn is_package_file(path: &std::path::Path) -> bool {
+        path.ancestors().skip(1).any(|root| {
+            let Ok(text) = std::fs::read_to_string(root.join("sfdx-project.json")) else {
+                return false;
+            };
+            let Ok(project) = serde_json::from_str::<serde_json::Value>(&text) else {
+                return false;
+            };
+            project["packageDirectories"].as_array().is_some_and(|dirs| {
+                dirs.iter()
+                    .filter_map(|dir| dir["path"].as_str())
+                    .any(|dir| path.starts_with(root.join(dir)))
+            })
+        })
+    }
+
+
+    /// Creates a Salesforce ApexClass in the given directory.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct NewApexClass {
+        pub directory: std::path::PathBuf,
+    }
+
+    /// Creates a Salesforce ApexTrigger in the given directory.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct NewApexTrigger {
+        pub directory: std::path::PathBuf,
+    }
+
+    /// Creates a Salesforce Lwc in the given directory.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct NewLwc {
+        pub directory: std::path::PathBuf,
+    }
+
+    /// Creates a Salesforce AuraComponent in the given directory.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct NewAuraComponent {
+        pub directory: std::path::PathBuf,
+    }
+
+    /// Creates a Salesforce VisualforcePage in the given directory.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct NewVisualforcePage {
+        pub directory: std::path::PathBuf,
+    }
+
+    /// Creates a Salesforce VisualforceComponent in the given directory.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct NewVisualforceComponent {
+        pub directory: std::path::PathBuf,
+    }
+
+    /// Creates a Salesforce ApexTestClass in the given directory.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct NewApexTestClass {
+        pub directory: std::path::PathBuf,
+    }
+
+    /// Creates a Salesforce StaticResource in the given directory.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct NewStaticResource {
+        pub directory: std::path::PathBuf,
+    }
 }
