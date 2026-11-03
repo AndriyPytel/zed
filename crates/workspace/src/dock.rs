@@ -18,7 +18,7 @@ use settings::{Settings, SettingsStore, TerminalDockPosition};
 use std::sync::Arc;
 use ui::{
     ContextMenu, CountBadge, Divider, DividerColor, IconButton, IconButtonShape, SelectableButton,
-    TintColor, Tooltip, prelude::*,
+    Tooltip, prelude::*,
     right_click_menu,
 };
 use util::ResultExt as _;
@@ -1546,7 +1546,7 @@ impl Render for PanelButtons {
                         })
                         .anchor(menu_anchor)
                         .attach(menu_attach)
-                        .trigger(move |is_active, _window, _cx| {
+                        .trigger(move |is_active, _window, cx| {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
@@ -1561,7 +1561,6 @@ impl Render for PanelButtons {
                                         .size(ButtonSize::Large)
                                         .icon_color(Color::Default)
                                         .selected_icon_color(Color::Default)
-                                        .selected_style(ButtonStyle::Tinted(TintColor::Accent))
                                 })
                                 .toggle_state(is_active_button)
                                 .tab_index(0isize)
@@ -1579,7 +1578,14 @@ impl Render for PanelButtons {
                                     })
                                 });
 
-                            div().relative().child(button).when_some(
+                            div()
+                                .relative()
+                                .rounded_lg()
+                                .when(vertical && is_active_button, |this| {
+                                    this.bg(cx.theme().colors().element_active)
+                                })
+                                .child(button)
+                                .when_some(
                                 icon_label
                                     .clone()
                                     .filter(|_| !is_active_button)

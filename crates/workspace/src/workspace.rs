@@ -2888,6 +2888,17 @@ impl Workspace {
         StatusBarSettings::get_global(cx).show
     }
 
+    /// The right tool-window stripe, rendered by `MultiWorkspace` at the window edge so it sits outside the threads sidebar.
+    pub fn render_right_stripe(&self, cx: &App) -> AnyElement {
+        v_flex()
+            .h_full()
+            .w(px(40.))
+            .flex_none()
+            .bg(cx.theme().colors().status_bar_background)
+            .child(self.right_dock_buttons.clone())
+            .into_any_element()
+    }
+
     pub fn multi_workspace(&self) -> Option<&WeakEntity<MultiWorkspace>> {
         self.multi_workspace.as_ref()
     }
@@ -10103,14 +10114,6 @@ impl Render for Workspace {
                                                 })
                                             })),
                                     )
-                                    .child(
-                                        v_flex()
-                                            .h_full()
-                                            .w(px(40.))
-                                            .flex_none()
-                                            .bg(cx.theme().colors().status_bar_background)
-                                            .child(self.right_dock_buttons.clone()),
-                                    ),
                             )
                             .children(self.render_notifications(window, cx)),
                     )
