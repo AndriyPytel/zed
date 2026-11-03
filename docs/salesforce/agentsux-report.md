@@ -28,3 +28,8 @@
 - Rows: cost ("$x.xx", live threads only; not persisted) + time in the right-hand timestamp; running spinner already existed in ThreadItem. Agent icon already shown per row; name not added.
 - Footer: Settings button (agent settings). AI Usage ring: not built (no source).
 - Context usage label "used / max" in chat.
+
+## Follow-up A/B
+- A: cost per session = sum of `message.usage.cost.total` over `~/.prime/agent/sessions/<session_id>.jsonl` (`type:"message"` lines; filename = ACP session id). Scanned in a background task, cached by mtime+size (`sidebar/src/session_usage.rs`); file cost wins over live ACP cost. Currency assumed USD. Child (subagent) session costs not included.
+- B: setting key `agent.ai_usage.command` is read straight from ~/.config/zed/settings.json (not in the settings schema: settings_content is outside the allowed crates, so the editor may warn about an unknown key). Command prints `{"limits":[{"name","used_percent","resets_at"}]}`; footer ring = max used_percent; popover = bars + reset; refresh every 5 min and on popover open.
+- ~/.local/bin/claude-usage: keychain "Claude Code-credentials" -> GET api.anthropic.com/api/oauth/usage (anthropic-beta oauth-2025-04-20, needs a User-Agent). Real call OK: returned `7d` 25%; null windows (five_hour) omitted. Endpoint rate-limits (a rapid second call failed); on failure the sidebar keeps the last value. ~/.config/zed/settings.json: only `agent.ai_usage.command` added.

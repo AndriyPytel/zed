@@ -1,3 +1,4 @@
+mod session_usage;
 mod thread_switcher;
 
 use acp_thread::{RlmSubagent, RlmSubagentStatus, ThreadStatus};
@@ -46,7 +47,7 @@ use project::{
 use recent_projects::sidebar_recent_projects::SidebarRecentProjects;
 use remote::{RemoteConnectionOptions, same_remote_connection_identity};
 use ui::utils::platform_title_bar_height;
-use ui::{Disclosure, Indicator, ListItem};
+use ui::{ButtonLike, CircularProgress, Disclosure, Indicator, ListItem};
 
 use serde::{Deserialize, Serialize};
 use settings::{Settings as _, SettingsStore};
@@ -841,6 +842,12 @@ pub struct Sidebar {
     collapsed_subagent_parents: HashSet<ThreadId>,
     view: SidebarView,
     restoring_tasks: HashMap<agent_ui::ThreadId, Task<()>>,
+    session_costs: session_usage::SessionCosts,
+    session_costs_task: Option<Task<()>>,
+    ai_usage: Vec<session_usage::UsageLimit>,
+    ai_usage_command: Option<String>,
+    ai_usage_task: Option<Task<()>>,
+    ai_usage_poll: Option<Task<()>>,
     recent_projects_popover_handle: PopoverMenuHandle<SidebarRecentProjects>,
     project_header_menu_handles: HashMap<usize, PopoverMenuHandle<ContextMenu>>,
     project_header_new_thread_menu_handles: HashMap<usize, PopoverMenuHandle<ContextMenu>>,
@@ -995,6 +1002,12 @@ impl Sidebar {
             collapsed_subagent_parents: HashSet::new(),
             view: SidebarView::default(),
             restoring_tasks: HashMap::new(),
+            session_costs: HashMap::new(),
+            session_costs_task: None,
+            ai_usage: Vec::new(),
+            ai_usage_command: None,
+            ai_usage_task: None,
+            ai_usage_poll: None,
             recent_projects_popover_handle: PopoverMenuHandle::default(),
             project_header_menu_handles: HashMap::new(),
             project_header_new_thread_menu_handles: HashMap::new(),
@@ -2084,6 +2097,8 @@ impl Sidebar {
         self.rebuild_contents(cx);
         self.refresh_refilled_draft_times(cx);
         self.refresh_draft_editor_observations(cx);
+        self.refresh_session_costs(cx);
+        self.start_ai_usage_polling(cx);
 
         // Preserve measurements for unchanged entries so sticky headers do not flicker.
         self.apply_list_state_diff(&previous_shapes, multi_workspace.read(cx));
@@ -6452,7 +6467,19 @@ impl Sidebar {
             SharedString::default()
         } else {
             let time = format_history_entry_timestamp(Self::thread_display_time(&thread.metadata));
-            match &thread.cost {
+            let file_cost = thread
+                .metadata
+                .session_id
+                .as_ref()
+                .and_then(|id| self.session_costs.get(id.0.as_ref()))
+                .map(|(_, _, cost)| {
+                    format_session_cost(&acp_thread::SessionCost {
+                        amount: *cost,
+                        currency: "USD".into(),
+                        meta: None,
+                    })
+                });
+            match file_cost.as_ref().or(thread.cost.as_ref()) {
                 Some(cost) => format!("{cost}   {time}").into(),
                 None => time.into(),
             }
@@ -7732,6 +7759,191 @@ impl Sidebar {
             })
     }
 
+    fn refresh_session_costs(&mut self, cx: &mut Context<Self>) {
+        if self.session_costs_task.is_some() {
+            return;
+        }
+        let session_ids: Vec<String> = self
+            .contents
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                ListEntry::Thread(thread) => thread
+                    .metadata
+                    .session_id
+                    .as_ref()
+                    .map(|id| id.0.to_string()),
+                _ => None,
+            })
+            .collect();
+        let known = self.session_costs.clone();
+        self.session_costs_task = Some(cx.spawn(async move |this, cx| {
+            let changed = cx
+                .background_spawn(
+                    async move { session_usage::scan_session_costs(session_ids, known) },
+                )
+                .await;
+            this.update(cx, |this, cx| {
+                this.session_costs_task = None;
+                if !changed.is_empty() {
+                    this.session_costs.extend(changed);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn start_ai_usage_polling(&mut self, cx: &mut Context<Self>) {
+        if self.ai_usage_poll.is_some() {
+            return;
+        }
+        self.ai_usage_poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                if this
+                    .update(cx, |this, cx| this.refresh_ai_usage(cx))
+                    .is_err()
+                {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(300))
+                    .await;
+            }
+        }));
+    }
+
+    fn refresh_ai_usage(&mut self, cx: &mut Context<Self>) {
+        if self.ai_usage_task.is_some() {
+            return;
+        }
+        self.ai_usage_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let command = session_usage::configured_command()?;
+                    let limits = session_usage::run_command(&command);
+                    Some((command, limits))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.ai_usage_task = None;
+                match result {
+                    Some((command, limits)) => {
+                        this.ai_usage_command = Some(command);
+                        if let Some(limits) = limits {
+                            this.ai_usage = limits;
+                        }
+                    }
+                    None => {
+                        this.ai_usage_command = None;
+                        this.ai_usage.clear();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn render_ai_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.ai_usage_command.as_ref()?;
+        let max_percent = self
+            .ai_usage
+            .iter()
+            .map(|limit| limit.used_percent)
+            .fold(0.0, f32::max);
+        let this = cx.weak_entity();
+        let ring_color = if max_percent >= 85.0 {
+            cx.theme().status().warning
+        } else {
+            cx.theme().colors().text_muted
+        };
+        let trigger = ButtonLike::new("ai-usage").child(
+            h_flex()
+                .gap_1()
+                .child(Label::new("AI Usage").size(LabelSize::Small))
+                .child(
+                    CircularProgress::new(max_percent, 100.0, px(14.0), cx)
+                        .stroke_width(px(2.))
+                        .progress_color(ring_color),
+                ),
+        );
+        Some(
+            PopoverMenu::new("ai-usage-popover")
+                .trigger(trigger)
+                .anchor(gpui::Anchor::BottomRight)
+                .on_open(Rc::new({
+                    let this = this.clone();
+                    move |_window, cx| {
+                        this.update(cx, |sidebar, cx| sidebar.refresh_ai_usage(cx))
+                            .ok();
+                    }
+                }))
+                .menu(move |window, cx| {
+                    let limits = this
+                        .read_with(cx, |sidebar, _| sidebar.ai_usage.clone())
+                        .ok()?;
+                    Some(ContextMenu::build(
+                        window,
+                        cx,
+                        move |mut menu, _window, _cx| {
+                            for limit in limits.clone() {
+                                menu = menu.custom_row(move |_window, cx| {
+                                    let colors = cx.theme().colors();
+                                    v_flex()
+                                        .w(px(220.))
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .justify_between()
+                                                .child(
+                                                    Label::new(limit.name.clone())
+                                                        .size(LabelSize::Small),
+                                                )
+                                                .child(
+                                                    Label::new(format!(
+                                                        "{:.0}%",
+                                                        limit.used_percent
+                                                    ))
+                                                    .size(LabelSize::Small)
+                                                    .color(Color::Muted),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .h(px(4.))
+                                                .w_full()
+                                                .rounded_full()
+                                                .bg(colors.element_background)
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .rounded_full()
+                                                        .bg(colors.text_accent)
+                                                        .w(gpui::relative(
+                                                            (limit.used_percent / 100.0)
+                                                                .clamp(0.0, 1.0),
+                                                        )),
+                                                ),
+                                        )
+                                        .when_some(limit.resets_at, |this, resets_at| {
+                                            this.child(
+                                                Label::new(session_usage::format_reset(resets_at))
+                                                    .size(LabelSize::XSmall)
+                                                    .color(Color::Muted),
+                                            )
+                                        })
+                                        .into_any_element()
+                                });
+                            }
+                            menu
+                        },
+                    ))
+                })
+                .into_any_element(),
+        )
+    }
+
     fn render_sidebar_bottom_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_archive = matches!(self.view, SidebarView::Archive(..));
         let on_right = self.side(cx) == SidebarSide::Right;
@@ -7768,6 +7980,7 @@ impl Sidebar {
                     }),
             )
             .child(div().flex_1())
+            .children(self.render_ai_usage(cx))
             .child(self.render_recent_projects_button(cx))
     }
 
