@@ -57,6 +57,9 @@ const AFTER_FROM: &[&str] = &[
 const AFTER_WHERE: &[&str] = &[
     "AND", "OR", "WITH", "GROUP BY", "ORDER BY", "LIMIT", "OFFSET", "FOR",
 ];
+const SCOPES: &[&str] = &[
+    "Everything", "Mine", "Mine_and_My_Groups", "My_Territory", "My_Team_Territory", "Team", "Delegated",
+];
 const AFTER_GROUP: &[&str] = &["HAVING", "ORDER BY", "LIMIT", "OFFSET"];
 const AFTER_ORDER: &[&str] = &["LIMIT", "OFFSET"];
 pub fn lex(text: &str) -> Vec<Tok> {
@@ -439,10 +442,18 @@ pub fn analyze(text: &str, offset: usize, whole_document: bool) -> Option<Contex
             _ => Position::Nothing,
         },
         Clause::With => match last {
-            None => Position::Keywords(vec!["SECURITY_ENFORCED", "USER_MODE", "SYSTEM_MODE"]),
+            None => Position::Keywords(vec!["SECURITY_ENFORCED", "USER_MODE", "SYSTEM_MODE", "DATA CATEGORY"]),
             Some(_) => Position::Keywords(AFTER_GROUP[1..].iter().copied().chain(["GROUP BY"]).collect()),
         },
-        Clause::For | Clause::Using => Position::Nothing,
+        Clause::For => match last {
+            None => Position::Keywords(vec!["UPDATE", "VIEW", "REFERENCE"]),
+            Some(_) => Position::Nothing,
+        },
+        Clause::Using => match last {
+            None => Position::Keywords(vec!["SCOPE"]),
+            Some(l) if query.is_word(l, "SCOPE") => Position::Keywords(SCOPES.to_vec()),
+            Some(_) => Position::Nothing,
+        },
     };
     Some(make(position))
 }
@@ -571,6 +582,20 @@ mod tests {
         );
         assert_eq!(position("x = [SELECT Id FROM Account LIMIT 5 |];"), Position::Keywords(vec!["OFFSET", "FOR"]));
         assert_eq!(position("x = [SELECT Id FROM Account LIMIT |];"), Position::Nothing);
+    }
+
+    #[test]
+    fn with_for_and_using_have_their_own_keywords() {
+        assert_eq!(
+            position("x = [SELECT Id FROM Account WITH |];"),
+            Position::Keywords(vec!["SECURITY_ENFORCED", "USER_MODE", "SYSTEM_MODE", "DATA CATEGORY"])
+        );
+        assert_eq!(
+            position("x = [SELECT Id FROM Account LIMIT 1 FOR |];"),
+            Position::Keywords(vec!["UPDATE", "VIEW", "REFERENCE"])
+        );
+        assert_eq!(position("x = [SELECT Id FROM Account USING |];"), Position::Keywords(vec!["SCOPE"]));
+        assert_eq!(position("x = [SELECT Id FROM Account USING SCOPE |];"), Position::Keywords(SCOPES.to_vec()));
     }
 
     #[test]

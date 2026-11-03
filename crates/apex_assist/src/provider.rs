@@ -1,5 +1,7 @@
+use crate::apex::{self, Place};
 use crate::generics::{self, BUILTIN_TYPES};
 use crate::items::{Item, ItemKind, soql_items};
+use crate::rank;
 use crate::schema;
 use crate::soql::{self, Context as SoqlContext, Position};
 use anyhow::Result;
@@ -49,25 +51,80 @@ impl ApexAssistProvider {
     }
 }
 
-/// Typing decides the trigger: identifiers always, `.` `,` space and `<` only where a query or generic can continue.
+/// Typing decides the trigger: identifiers always, `.` `,` space and `<` only where a query or generic can continue, `@` and `[` in Apex.
 pub fn triggers_on(text: &str, offset: usize, typed: char, whole_document: bool) -> bool {
     if typed.is_alphanumeric() || typed == '_' {
         return true;
     }
     let in_query = soql::analyze(text, offset, whole_document).is_some();
+    let keyword_next = |after_word: bool| {
+        !whole_document
+            && !in_query
+            && after_word
+            && apex::analyze(text, offset).is_some_and(|c| c.place != Place::Member)
+    };
     match typed {
         '.' => in_query,
+        '@' => !whole_document && !apex::inside_literal(text, offset),
+        '[' => !whole_document && apex::analyze(text, offset).is_some_and(|c| c.place == Place::Keywords),
         ',' | ' ' | '<' => {
             let line_start = text[..offset].rfind('\n').map_or(0, |n| n + 1);
-            in_query || generics::in_type_arguments(&text[line_start..offset])
+            let before = &text[line_start..offset];
+            let after_word = typed == ' '
+                && before[..before.len().saturating_sub(1)]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            in_query || generics::in_type_arguments(before) || keyword_next(after_word)
         }
         _ => false,
+    }
+}
+
+fn snippet_completion(
+    label: &str,
+    display: String,
+    new_text: Option<&str>,
+    kind: CompletionItemKind,
+    sort: String,
+    range: Range<text::Anchor>,
+    server_id: LanguageServerId,
+    reopen: bool,
+) -> Completion {
+    let lsp_completion = CompletionItem {
+        label: label.to_string(),
+        kind: Some(kind),
+        sort_text: Some(sort),
+        filter_text: Some(label.to_string()),
+        insert_text_format: new_text.map(|_| InsertTextFormat::SNIPPET),
+        ..Default::default()
+    };
+    Completion {
+        replace_range: range,
+        new_text: new_text.unwrap_or(label).to_string(),
+        label: CodeLabel::new(display, 0..label.len(), Vec::new()),
+        documentation: None,
+        source: CompletionSource::Lsp {
+            insert_range: None,
+            server_id,
+            lsp_completion: Box::new(lsp_completion),
+            lsp_defaults: None,
+            resolved: true,
+        },
+        icon_path: None,
+        icon_color: None,
+        match_start: None,
+        snippet_deduplication_key: None,
+        insert_text_mode: None,
+        confirm: reopen.then(retrigger),
+        group: None,
     }
 }
 
 fn type_completions(
     prefix: &str,
     in_types: bool,
+    after_new: bool,
     range: Range<text::Anchor>,
     server_id: LanguageServerId,
 ) -> Vec<Completion> {
@@ -77,39 +134,31 @@ fn type_completions(
         .filter(|name| in_types || generics::snippet_for(name).is_some())
         .filter(|name| name.to_ascii_lowercase().starts_with(&lower))
         .map(|name| {
-            let snippet = generics::snippet_for(name);
-            let lsp_completion = CompletionItem {
-                label: name.to_string(),
-                kind: Some(CompletionItemKind::CLASS),
-                sort_text: Some(format!("0_{name}")),
-                filter_text: Some(name.to_string()),
-                insert_text_format: snippet.map(|_| InsertTextFormat::SNIPPET),
-                ..Default::default()
-            };
-            Completion {
-                replace_range: range.clone(),
-                new_text: snippet.map_or_else(|| name.to_string(), str::to_string),
-                label: CodeLabel::new(
-                    if snippet.is_some() { format!("{name}<>") } else { name.to_string() },
-                    0..name.len(),
-                    Vec::new(),
-                ),
-                documentation: None,
-                source: CompletionSource::Lsp {
-                    insert_range: None,
-                    server_id,
-                    lsp_completion: Box::new(lsp_completion),
-                    lsp_defaults: None,
-                    resolved: true,
-                },
-                icon_path: None,
-                icon_color: None,
-                match_start: None,
-                snippet_deduplication_key: None,
-                insert_text_mode: None,
-                confirm: snippet.map(|_| retrigger()),
-                group: None,
-            }
+            let snippet = if after_new { generics::constructor_snippet(name) } else { generics::snippet_for(name) };
+            let display = if snippet.is_some() { format!("{name}<>") } else { name.to_string() };
+            snippet_completion(name, display, snippet, CompletionItemKind::CLASS, format!("0_{name}"), range.clone(), server_id, snippet.is_some())
+        })
+        .collect()
+}
+
+fn annotation_completions(prefix: &str, range: Range<text::Anchor>, server_id: LanguageServerId) -> Vec<Completion> {
+    let typed = Item {
+        name: String::new(),
+        detail: String::new(),
+        insert: String::new(),
+        kind: ItemKind::Keyword,
+        sort: String::new(),
+        retrigger: false,
+    };
+    let names: Vec<Item> = apex::ANNOTATIONS
+        .iter()
+        .map(|(label, _)| Item { name: label.to_string(), sort: format!("1_{label}"), ..typed.clone() })
+        .collect();
+    rank::rank(names, prefix)
+        .into_iter()
+        .filter_map(|item| {
+            let (label, snippet) = apex::ANNOTATIONS.iter().find(|(l, _)| *l == item.name)?;
+            Some(snippet_completion(label, label.to_string(), Some(snippet), CompletionItemKind::KEYWORD, item.sort, range.clone(), server_id, false))
         })
         .collect()
 }
@@ -192,22 +241,46 @@ fn is_type_kind(kind: Option<CompletionItemKind>) -> bool {
     )
 }
 
-fn refine_apex(responses: &mut [CompletionResponse], in_types: bool, member_access: bool) {
+fn dedupe(responses: &mut [CompletionResponse]) {
+    let mut seen = std::collections::HashSet::new();
     for response in responses {
-        if in_types {
-            response.completions.retain(|c| match &c.source {
-                CompletionSource::Lsp { lsp_completion, .. } => {
-                    is_type_kind(lsp_completion.kind)
-                        || (lsp_completion.kind == Some(CompletionItemKind::KEYWORD)
-                            && BUILTIN_TYPES.iter().any(|t| t.eq_ignore_ascii_case(&lsp_completion.label)))
-                }
-                _ => true,
-            });
-        }
-        if member_access {
+        response
+            .completions
+            .retain(|c| seen.insert((c.label.text().to_string(), c.new_text.clone())));
+    }
+}
+
+fn builtin_type_keyword(kind: Option<CompletionItemKind>, label: &str) -> bool {
+    kind == Some(CompletionItemKind::KEYWORD) && BUILTIN_TYPES.iter().any(|t| t.eq_ignore_ascii_case(label))
+}
+
+fn refine_apex(responses: &mut [CompletionResponse], in_types: bool, place: Option<&Place>) {
+    let types_only = in_types || matches!(place, Some(Place::New | Place::TypesOnly | Place::Members));
+    let own_keywords = matches!(place, Some(Place::Statement | Place::Expression));
+    let after_new = matches!(place, Some(Place::New));
+    let replace_all = matches!(place, Some(Place::Annotation | Place::Keywords));
+    let mut seen: Vec<String> = Vec::new();
+    for response in responses {
+        if replace_all {
+            response.completions.clear();
             continue;
         }
-        let mut seen_generic: Vec<String> = Vec::new();
+        response.completions.retain(|c| match &c.source {
+            CompletionSource::Lsp { lsp_completion, .. } => {
+                let kind = lsp_completion.kind;
+                if types_only {
+                    is_type_kind(kind) || builtin_type_keyword(kind, &lsp_completion.label)
+                } else if own_keywords {
+                    kind != Some(CompletionItemKind::KEYWORD) || builtin_type_keyword(kind, &lsp_completion.label)
+                } else {
+                    true
+                }
+            }
+            _ => !types_only,
+        });
+        if matches!(place, Some(Place::Member)) {
+            continue;
+        }
         response.completions.sort_by_key(|c| {
             !matches!(&c.source, CompletionSource::Lsp { lsp_completion, .. } if is_type_kind(lsp_completion.kind))
         });
@@ -215,13 +288,18 @@ fn refine_apex(responses: &mut [CompletionResponse], in_types: bool, member_acce
             let CompletionSource::Lsp { lsp_completion, .. } = &mut c.source else {
                 return true;
             };
-            let Some(snippet) = generics::snippet_for(&lsp_completion.label) else {
+            let snippet = if after_new {
+                generics::constructor_snippet(&lsp_completion.label)
+            } else {
+                generics::snippet_for(&lsp_completion.label)
+            };
+            let Some(snippet) = snippet else {
                 return true;
             };
-            if seen_generic.iter().any(|s| s.eq_ignore_ascii_case(&lsp_completion.label)) {
+            if seen.iter().any(|label| label.eq_ignore_ascii_case(&lsp_completion.label)) {
                 return false;
             }
-            seen_generic.push(lsp_completion.label.clone());
+            seen.push(lsp_completion.label.clone());
             let name = lsp_completion.label.clone();
             lsp_completion.insert_text_format = Some(InsertTextFormat::SNIPPET);
             lsp_completion.kind = Some(CompletionItemKind::CLASS);
@@ -280,19 +358,63 @@ impl CompletionProvider for ApexAssistProvider {
                     .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
                     .map_or(line_start, |n| line_start + n + 1);
                 let before = &text[line_start..word_start];
-                let member_access = before.ends_with('.') || text[offset..].starts_with('<');
                 let in_types = generics::in_type_arguments(before);
-                refine_apex(&mut responses, in_types, member_access);
-                if synthesize_types && !member_access {
-                    let prefix = &text[word_start..offset];
-                    let range = anchors(word_start..offset);
-                    let completions = type_completions(prefix, in_types, range, server_id_of(&responses));
+                let apex_context = if in_types || before.ends_with('.') || text[offset..].starts_with('<') {
+                    None
+                } else {
+                    apex::analyze(&text, offset)
+                };
+                let member_access = before.ends_with('.') || text[offset..].starts_with('<');
+                let place = if member_access { Some(Place::Member) } else { apex_context.as_ref().map(|c| c.place.clone()) };
+                refine_apex(&mut responses, in_types, place.as_ref());
+                let prefix = &text[word_start..offset];
+                let range = anchors(word_start..offset);
+                let server_id = server_id_of(&responses);
+                let mut incomplete = false;
+                let mut extra: Vec<Completion> = Vec::new();
+                if let Some(apex_context) = &apex_context {
+                    let best_other = responses
+                        .iter()
+                        .flat_map(|r| &r.completions)
+                        .filter_map(|c| rank::tier(prefix, c.label.filter_text()))
+                        .min();
+                    let keywords = apex_context
+                        .keywords
+                        .iter()
+                        .map(|word| {
+                            let terminal = apex::is_terminal(word);
+                            let paren = apex::opens_parenthesis(word);
+                            Item {
+                                name: word.to_string(),
+                                detail: String::new(),
+                                insert: if terminal { word.to_string() } else if paren { format!("{word} (") } else { format!("{word} ") },
+                                kind: ItemKind::Keyword,
+                                sort: format!("3_{word}"),
+                                retrigger: !terminal && !paren,
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let keywords = rank::rank(keywords, prefix)
+                        .into_iter()
+                        .filter(|k| best_other.is_none_or(|b| rank::tier(prefix, &k.name).is_some_and(|t| t <= b)));
+                    extra.extend(keywords.map(|i| completion(&i, range.clone(), server_id)));
+                    match apex_context.place {
+                        Place::Annotation => extra.extend(annotation_completions(prefix, range.clone(), server_id)),
+                        Place::New => extra.extend(type_completions(prefix, false, true, range.clone(), server_id)),
+                        _ => {}
+                    }
+                    incomplete = true;
+                } else if synthesize_types && !member_access {
+                    extra = type_completions(prefix, in_types, false, range.clone(), server_id);
+                }
+                if !extra.is_empty() || incomplete {
                     responses.push(CompletionResponse {
-                        completions,
+                        completions: extra,
                         display_options: CompletionDisplayOptions::default(),
-                        is_incomplete: false,
+                        is_incomplete: incomplete,
                     });
                 }
+                dedupe(&mut responses);
                 return Ok(responses);
             };
             if context.position == Position::Bind {
@@ -302,15 +424,16 @@ impl CompletionProvider for ApexAssistProvider {
             let Some(cwd) = cwd else {
                 return Ok(responses);
             };
-            let items = match fetch(&context, forced_org, &cwd).await {
-                Ok(items) => items,
+            let typed = text[context.prefix.start..offset].to_string();
+            let items = match fetch(&context, &typed, forced_org, &cwd).await {
+                Ok(items) => rank::rank(items, &typed),
                 Err(_) => return Ok(responses),
             };
             let range = anchors(context.prefix.start..offset);
             Ok(vec![CompletionResponse {
                 completions: items.iter().map(|i| completion(i, range.clone(), server_id)).collect(),
                 display_options: CompletionDisplayOptions::default(),
-                is_incomplete: false,
+                is_incomplete: true,
             }])
         })
     }
@@ -361,14 +484,12 @@ impl CompletionProvider for ApexAssistProvider {
                 _ => false,
             };
         }
-        if (text == " " || text == ",") && language_flavour(buffer.read(cx)).is_some() {
-            let snapshot = buffer.read(cx).snapshot();
-            let offset = position.to_offset(&snapshot);
-            let line_start = snapshot.point_to_offset(text::Point::new(snapshot.offset_to_point(offset).row, 0));
-            let line: String = snapshot.text_for_range(line_start..offset).collect();
-            if line.to_ascii_lowercase().contains("select") {
-                let whole = language_flavour(buffer.read(cx)) == Some(true);
-                if soql::analyze(&snapshot.text(), offset, whole).is_some() {
+        if let Some(whole) = language_flavour(buffer.read(cx)) {
+            let mut chars = text.chars();
+            if let (Some(typed @ (' ' | ',' | '@' | '[' | '<')), None) = (chars.next(), chars.next()) {
+                let snapshot = buffer.read(cx).snapshot();
+                let offset = position.to_offset(&snapshot);
+                if triggers_on(&snapshot.text(), offset, typed, whole) {
                     return true;
                 }
             }
@@ -385,13 +506,13 @@ impl CompletionProvider for ApexAssistProvider {
     }
 }
 
-async fn fetch(context: &SoqlContext, forced_org: Option<Option<String>>, cwd: &std::path::Path) -> Result<Vec<Item>> {
+async fn fetch(context: &SoqlContext, typed: &str, forced_org: Option<Option<String>>, cwd: &std::path::Path) -> Result<Vec<Item>> {
     let org = match forced_org {
         Some(Some(org)) => org,
         Some(None) => return Ok(Vec::new()),
         None => schema::target_org(cwd).await?,
     };
-    soql_items(context, &org, cwd).await
+    soql_items(context, typed, &org, cwd).await
 }
 
 #[cfg(test)]
@@ -425,6 +546,18 @@ mod tests {
     }
 
     #[test]
+    fn apex_keywords_trigger_on_at_bracket_and_space_after_a_word() {
+        assert!(at_end("public class A { @", false));
+        assert!(at_end("void f() { x = [", false));
+        assert!(at_end("void f() { Object o = new ", false));
+        assert!(at_end("void f() { return ", false));
+        assert!(at_end("public ", false));
+        assert!(!at_end("void f() { Integer a = ", false));
+        assert!(!at_end("class A {\n    ", false));
+        assert!(!at_end("void f() { arr[", false));
+    }
+
+    #[test]
     fn generic_arguments_trigger_on_comma_and_angle() {
         assert!(at_end("Map<", false));
         assert!(at_end("Map<String, ", false));
@@ -434,7 +567,7 @@ mod tests {
     fn synthetic_types_follow_the_prefix() {
         let anchor = text::Anchor::min_for_buffer(text::BufferId::new(1).unwrap());
         let names = |prefix: &str, in_types: bool| {
-            type_completions(prefix, in_types, anchor..anchor, LanguageServerId(0))
+            type_completions(prefix, in_types, false, anchor..anchor, LanguageServerId(0))
                 .into_iter()
                 .map(|c| c.new_text)
                 .collect::<Vec<_>>()

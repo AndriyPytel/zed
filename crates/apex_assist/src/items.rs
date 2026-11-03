@@ -95,10 +95,11 @@ pub fn operators_for(kind: &str) -> Vec<&'static str> {
 }
 
 fn operator_item(op: &str, index: usize) -> Item {
+    let opens_list = matches!(op, "IN" | "NOT IN" | "INCLUDES" | "EXCLUDES");
     Item {
         name: op.to_string(),
         detail: String::new(),
-        insert: format!("{op} "),
+        insert: if opens_list { format!("{op} (") } else { format!("{op} ") },
         kind: ItemKind::Operator,
         sort: format!("{index:02}"),
         retrigger: true,
@@ -152,7 +153,7 @@ async fn resolve_object(org: &str, context: &Context, cwd: &Path) -> Result<Stri
     Ok(object)
 }
 
-pub async fn soql_items(context: &Context, org: &str, cwd: &Path) -> Result<Vec<Item>> {
+pub async fn soql_items(context: &Context, typed: &str, org: &str, cwd: &Path) -> Result<Vec<Item>> {
     let keywords = |words: &[&str]| words.iter().enumerate().map(|(i, w)| keyword(w, i)).collect::<Vec<_>>();
     match &context.position {
         Position::Keywords(words) => Ok(keywords(words)),
@@ -186,6 +187,26 @@ pub async fn soql_items(context: &Context, org: &str, cwd: &Path) -> Result<Vec<
             let object = resolve_object(org, context, cwd).await?;
             let describe = schema::resolve_path(org, &object, &context.path, cwd).await?;
             let mut items = field_items(&describe, filterable, true);
+            if filterable && context.path.is_empty() {
+                items.push(keyword("NOT", 5));
+            }
+            if context.position == Position::SelectList && context.path.is_empty() {
+                items.push(keyword("TYPEOF", 5));
+                if context.outer_object.is_none() {
+                    items.push(Item { insert: "(SELECT ".into(), ..keyword("(SELECT", 5) });
+                    if !typed.is_empty() {
+                        let parent = schema::describe(org, &object, cwd).await?;
+                        items.extend(parent.children.iter().map(|(rel, _)| Item {
+                            name: rel.clone(),
+                            detail: "subquery".into(),
+                            insert: format!("(SELECT Id FROM {rel})"),
+                            kind: ItemKind::Relationship,
+                            sort: format!("4_{}", rel.to_ascii_lowercase()),
+                            retrigger: false,
+                        }));
+                    }
+                }
+            }
             if context.position == Position::SelectList {
                 items.extend(FUNCTIONS.iter().map(|f| Item {
                     name: f.to_string(),
@@ -240,6 +261,12 @@ mod tests {
         let item = relationship_item(&field).unwrap();
         assert_eq!(item.insert, "Owner.");
         assert!(item.retrigger);
+    }
+
+    #[test]
+    fn list_operators_open_a_parenthesis() {
+        assert_eq!(operator_item("IN", 0).insert, "IN (");
+        assert_eq!(operator_item("=", 0).insert, "= ");
     }
 
     #[test]

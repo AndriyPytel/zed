@@ -1,6 +1,8 @@
+mod apex;
 mod generics;
 mod items;
 mod provider;
+mod rank;
 mod schema;
 mod soql;
 

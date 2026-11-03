@@ -7,6 +7,13 @@ pub fn snippet_for(name: &str) -> Option<&'static str> {
         .map(|t| if *t == "Map" { "Map<$1, $2>$0" } else if *t == "Set" { "Set<$1>$0" } else { "List<$1>$0" })
 }
 
+pub fn constructor_snippet(name: &str) -> Option<&'static str> {
+    GENERIC_TYPES
+        .iter()
+        .find(|t| t.eq_ignore_ascii_case(name))
+        .map(|t| if *t == "Map" { "Map<$1, $2>($3)$0" } else if *t == "Set" { "Set<$1>($2)$0" } else { "List<$1>($2)$0" })
+}
+
 /// True when the cursor sits inside the angle brackets of a generic type such as `Map<String, |`.
 pub fn in_type_arguments(before: &str) -> bool {
     let chars: Vec<char> = before.chars().collect();
