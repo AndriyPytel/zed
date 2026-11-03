@@ -429,11 +429,10 @@ impl MultiWorkspace {
 
     fn render_sessions_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let open = self.sidebar_open();
-        div()
-            .rounded_lg()
-            .when(open, |this| this.bg(cx.theme().colors().element_active))
+        crate::dock::stripe_button_frame(open, cx)
             .child(
                 IconButton::new("agent-sessions", IconName::ZedAssistant)
+                    .style(ui::ButtonStyle::Transparent)
                     .icon_size(IconSize::Custom(rems_from_px(20.)))
                     .shape(ui::IconButtonShape::Square)
                     .size(ButtonSize::Large)
@@ -2091,11 +2090,9 @@ impl Render for MultiWorkspace {
             None
         };
 
-        let (left_sidebar, right_sidebar) = if sidebar_on_right {
-            (None, sidebar)
-        } else {
-            (sidebar, None)
-        };
+        self.workspace().update(cx, |workspace, _| {
+            workspace.set_sidebar(sidebar, sidebar_on_right)
+        });
 
         let ui_font = theme_settings::setup_ui_font(window, cx);
         let text_color = cx.theme().colors().text;
@@ -2191,9 +2188,9 @@ impl Render for MultiWorkspace {
                                   cx| {
                                 if let Some(sidebar) = &this.sidebar {
                                     let new_width = if sidebar_on_right {
-                                        window.bounds().size.width - e.event.position.x
+                                        window.bounds().size.width - e.event.position.x - px(40.)
                                     } else {
-                                        e.event.position.x
+                                        e.event.position.x - px(40.)
                                     };
                                     sidebar.set_width(Some(new_width), cx);
                                 }
@@ -2201,7 +2198,6 @@ impl Render for MultiWorkspace {
                         ))
                     },
                 )
-                .children(left_sidebar)
                 .child(
                     div()
                         .flex()
@@ -2210,7 +2206,6 @@ impl Render for MultiWorkspace {
                         .overflow_hidden()
                         .child(self.workspace().clone()),
                 )
-                .children(right_sidebar)
                 .child(self.workspace().read(cx).render_right_stripe(
                     sessions_button,
                     window,

@@ -1597,6 +1597,8 @@ pub struct Workspace {
     left_dock_buttons: Entity<PanelButtons>,
     bottom_dock_buttons: Entity<PanelButtons>,
     right_dock_buttons: Entity<PanelButtons>,
+    sidebar_element: Option<AnyElement>,
+    sidebar_on_right: bool,
     pub(crate) modal_layer: Entity<ModalLayer>,
     toast_layer: Entity<ToastLayer>,
     titlebar_item: Option<AnyView>,
@@ -2102,6 +2104,8 @@ impl Workspace {
             left_dock_buttons,
             bottom_dock_buttons,
             right_dock_buttons,
+            sidebar_element: None,
+            sidebar_on_right: true,
             modal_layer,
             toast_layer,
             titlebar_item: None,
@@ -2903,12 +2907,19 @@ impl Workspace {
             .bg(cx.theme().colors().status_bar_background)
             .child(
                 v_flex()
-                    .py_1p5()
+                    .px_1()
+                    .pt_1()
                     .items_center()
                     .child(sessions_button),
             )
             .child(self.right_dock_buttons.clone())
             .into_any_element()
+    }
+
+    /// Hands the threads sidebar to the workspace each frame so the bottom dock can span beneath it.
+    pub fn set_sidebar(&mut self, element: Option<AnyElement>, on_right: bool) {
+        self.sidebar_element = element;
+        self.sidebar_on_right = on_right;
     }
 
     pub fn multi_workspace(&self) -> Option<&WeakEntity<MultiWorkspace>> {
@@ -9643,6 +9654,24 @@ impl Render for Workspace {
             .map(|(_, notification)| notification.entity_id())
             .collect::<Vec<_>>();
         let bottom_dock_layout = WorkspaceSettings::get_global(cx).bottom_dock_layout;
+        let sidebar_on_right = self.sidebar_on_right;
+        let sidebar_element = self.sidebar_element.take();
+        let (sidebar_in_top_row, sidebar_beside_body) =
+            if bottom_dock_layout == BottomDockLayout::Full {
+                (sidebar_element, None)
+            } else {
+                (None, sidebar_element)
+            };
+        let (sidebar_in_top_row_left, sidebar_in_top_row_right) = if sidebar_on_right {
+            (None, sidebar_in_top_row)
+        } else {
+            (sidebar_in_top_row, None)
+        };
+        let (sidebar_beside_left, sidebar_beside_right) = if sidebar_on_right {
+            (None, sidebar_beside_body)
+        } else {
+            (sidebar_beside_body, None)
+        };
 
         let pane_render_context = PaneRenderContext {
             follower_states: &self.follower_states,
@@ -9818,6 +9847,7 @@ impl Render for Workspace {
                                             .child(self.left_dock_buttons.clone())
                                             .child(self.bottom_dock_buttons.clone()),
                                     )
+                                    .children(sidebar_beside_left)
                                     .child(
                                         div()
                                             .relative()
@@ -9836,6 +9866,7 @@ impl Render for Workspace {
                                                 .flex_row()
                                                 .flex_1()
                                                 .overflow_hidden()
+                                                .children(sidebar_in_top_row_left)
                                                 .children(self.render_dock(
                                                     DockPosition::Left,
                                                     &self.left_dock,
@@ -9875,7 +9906,8 @@ impl Render for Workspace {
                                                     &self.right_dock,
                                                     window,
                                                     cx,
-                                                )),
+                                                ))
+                                                .children(sidebar_in_top_row_right),
                                         )
                                         .child(div().w_full().children(self.render_dock(
                                             DockPosition::Bottom,
@@ -10126,6 +10158,7 @@ impl Render for Workspace {
                                                 })
                                             })),
                                     )
+                                    .children(sidebar_beside_right)
                             )
                             .children(self.render_notifications(window, cx)),
                     )

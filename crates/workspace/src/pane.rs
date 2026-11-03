@@ -4378,6 +4378,14 @@ fn default_render_tab_bar_buttons(
                     .into()
                 }),
         )
+        .child(
+            IconButton::new("close_all_tabs", IconName::XCircle)
+                .icon_size(IconSize::Small)
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(CloseAllItems::default().boxed_clone(), cx)
+                })
+                .tooltip(Tooltip::text("Close All Tabs")),
+        )
         .child({
             let zoomed = pane.is_zoomed();
             IconButton::new("toggle_zoom", IconName::Maximize)

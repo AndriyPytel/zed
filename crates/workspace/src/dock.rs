@@ -1378,6 +1378,21 @@ impl Render for Dock {
     }
 }
 
+/// A 32x32 stripe button frame with a 6px radius: `element_active` when selected, `element_hover` on hover.
+pub fn stripe_button_frame(selected: bool, cx: &App) -> Div {
+    let colors = cx.theme().colors();
+    div()
+        .relative()
+        .size(px(32.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .when(selected, |this| this.bg(colors.element_active))
+        .hover(|style| style.bg(colors.element_hover))
+}
+
 impl PanelButtons {
     pub fn new(dock: Entity<Dock>, cx: &mut Context<Self>) -> Self {
         cx.observe(&dock, |_, _, cx| cx.notify()).detach();
@@ -1560,6 +1575,7 @@ impl Render for PanelButtons {
                                 })
                                 .when(vertical, |button| {
                                     button
+                                        .style(ButtonStyle::Transparent)
                                         .shape(IconButtonShape::Square)
                                         .size(ButtonSize::Large)
                                         .icon_color(Color::Default)
@@ -1581,12 +1597,12 @@ impl Render for PanelButtons {
                                     })
                                 });
 
-                            div()
-                                .relative()
-                                .rounded_lg()
-                                .when(vertical && is_active_button, |this| {
-                                    this.bg(cx.theme().colors().element_active)
-                                })
+                            let frame = if vertical {
+                                stripe_button_frame(is_active_button, cx)
+                            } else {
+                                div().relative()
+                            };
+                            frame
                                 .child(button)
                                 .when_some(
                                 icon_label
@@ -1614,7 +1630,7 @@ impl Render for PanelButtons {
             }
         };
         let container = if vertical {
-            v_flex().gap_1p5().py_1p5().items_center()
+            v_flex().gap_1().p_1().items_center()
         } else {
             h_flex().gap_1()
         };
