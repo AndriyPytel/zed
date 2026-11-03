@@ -43,17 +43,17 @@ Status: ✅ done+verified in app · 🟡 done, not verified in app · 🔧 in pr
 
 ## Round 4 (2026-11-03 20:45) — live check 21:40
 - ✅ Apex completion: SOQL fields/keywords/operators/picklist values/`Owner.` paths; List/Set/Map → `<|>`
-- 🔧 Completion in SOQL panel and Anonymous Apex editors; auto-trigger while typing (sf-polish2-dev)
+- ✅ Completion in SOQL panel (auto-trigger while typing); 🟡 Anonymous Apex editor
 - ✅ Editor/tab menu Salesforce ▸ Compare / Deploy / Retrieve / Open in Org; Compare = split diff, server left
 - ✅ New ▸ Apex Class (context order), modal, file opens; Static Resource wired
 - ✅ Project panel header, ⋮ Show Hidden / Hide *-meta.xml
 - ✅ Saved deployments: Save as…, Saved:, Deployments panel, Validate run + history
-- 🔧 Deploy output readability, Deployments empty state, Configure Logging layout (sf-polish2-dev)
+- ✅ Deploy output: relative paths, merged rows, failures `Type Name line:col problem` (cmd-click opens); ✅ Configure Logging layout; 🟡 Deployments empty state
 - ✅ Configure Logging loads Debug Levels + Trace Flags
 - ✅ Inner tab Rename
 - ✅ Sessions list: cost + time on the title row; New Session ⌄ with icons and ✓; AI Usage ring + popover (Claude weekly 25%)
 - ✅ Chat: local images (absolute, relative); context "34k / 290k"
-- ⬜ Claude Agent in the agent menu: install from Manage Agents (registry `claude-acp`)
+- ✅ Claude Agent in the agent menu (`claude-acp` registry), session verified
 
 ## Tooling
 - ✅ Apex LSP: `aer` v1.4.48 in ~/.local/bin, `aer lsp` starts

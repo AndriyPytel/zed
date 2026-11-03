@@ -17,7 +17,7 @@ use util::ResultExt;
 use workspace::{ModalView, Workspace};
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
-const NAME_WIDTH: f32 = 190.;
+const NAME_WIDTH: f32 = 160.;
 const CELL_INSET: f32 = 5.;
 const TYPE_WIDTH: f32 = 130.;
 const ENTITY_WIDTH: f32 = 280.;
@@ -916,7 +916,7 @@ impl Render for LoggingModal {
             }))
             .elevation_3(cx)
             .relative()
-            .w(px(1300.))
+            .w(px(1360.))
             .min_h(px(420.))
             .max_w(relative(0.95))
             .max_h(relative(0.9))
