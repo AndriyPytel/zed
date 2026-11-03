@@ -49,10 +49,11 @@ use crate::{
     NewNativeAgentThreadFromSummary,
 };
 use crate::{
-    AgentDiffPane, ConversationItem, ConversationView, CopyThreadToClipboard, Follow, LoadThreadFromClipboard,
-    NewTerminalThread, NewThread, OpenActiveThreadAsMarkdown, OpenAgentDiff, OpenThreadInTab, RenameSelectedThread,
-    ResetFastModeWarnings, ResetTrialEndUpsell, ResetTrialUpsell, ShowAllSidebarThreadMetadata,
-    ShowThreadMetadata, ToggleNewThreadMenu, ToggleOptionsMenu,
+    AgentDiffPane, ConversationItem, ConversationView, CopyThreadToClipboard, Follow,
+    LoadThreadFromClipboard, NewTerminalThread, NewThread, OpenActiveThreadAsMarkdown,
+    OpenAgentDiff, OpenThreadInTab, RenameSelectedThread, ResetFastModeWarnings,
+    ResetTrialEndUpsell, ResetTrialUpsell, ShowAllSidebarThreadMetadata, ShowThreadMetadata,
+    ToggleNewThreadMenu, ToggleOptionsMenu,
     conversation_view::{
         AcpThreadViewEvent, RootThreadUpdated, ThreadView, reset_fast_mode_warnings,
     },
@@ -365,10 +366,9 @@ pub fn init(cx: &mut App) {
             workspace
                 .register_action(|workspace, _: &NewThread, window, cx| {
                     if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
-                        let opens_terminal = panel
-                            .update(cx, |panel, cx| {
-                                panel.new_thread_with_workspace(Some(workspace), window, cx)
-                            });
+                        let opens_terminal = panel.update(cx, |panel, cx| {
+                            panel.new_thread_with_workspace(Some(workspace), window, cx)
+                        });
                         if opens_terminal {
                             workspace.focus_panel::<AgentPanel>(window, cx);
                         }
@@ -501,7 +501,8 @@ pub fn init(cx: &mut App) {
                 .register_action(|workspace, _: &OpenThreadInTab, window, cx| {
                     if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
                         panel.update(cx, |panel, cx| {
-                            if let Some(conversation_view) = panel.active_conversation_view().cloned()
+                            if let Some(conversation_view) =
+                                panel.active_conversation_view().cloned()
                             {
                                 panel.open_thread_in_center(conversation_view, window, cx);
                             }
@@ -3902,12 +3903,14 @@ impl AgentPanel {
         }
 
         if self._center_activity_subscription.is_none() {
-            self._center_activity_subscription =
-                Some(cx.subscribe(&workspace, |_, _, event: &workspace::Event, cx| {
+            self._center_activity_subscription = Some(cx.subscribe(
+                &workspace,
+                |_, _, event: &workspace::Event, cx| {
                     if matches!(event, workspace::Event::ActiveItemChanged) {
                         cx.emit(AgentPanelEvent::ActiveViewChanged);
                     }
-                }));
+                },
+            ));
         }
 
         let panel = cx.entity().downgrade();
@@ -5300,7 +5303,9 @@ impl Panel for AgentPanel {
         self.is_active = active;
         if active {
             self.ensure_thread_initialized(window, cx);
-            cx.defer_in(window, |this, window, cx| this.redirect_dock_to_tab(window, cx));
+            cx.defer_in(window, |this, window, cx| {
+                this.redirect_dock_to_tab(window, cx)
+            });
         }
     }
 
