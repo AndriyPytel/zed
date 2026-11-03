@@ -1169,7 +1169,6 @@ impl Render for ScopeModal {
             .elevation_3(cx)
             .w(px(1100.))
             .max_w(gpui::relative(0.95))
-            .max_h(gpui::relative(0.9))
             .p_3()
             .gap_1()
             .child(Headline::new(title).size(HeadlineSize::Small))

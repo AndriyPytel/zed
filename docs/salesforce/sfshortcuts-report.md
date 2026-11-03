@@ -4,7 +4,7 @@
 - zed_actions::salesforce: DeployContext, RetrieveContext (no payload), DeployPaths/RetrievePaths {paths}.
 - project_panel handles Context actions with the whole multi-selection -> *Paths; right-click Deploy/Retrieve use the selection too.
 - salesforce_ui: Context in editor = active file; *Paths: one file -> deploy_file / retrieve_file, else scope modal pre-checked with those paths.
-- Keymaps (default-macos, jetbrains): cmd-alt-d, cmd-alt-r, cmd-alt-shift-d, cmd-alt-c after conflict grep.
+- Keymaps (default-macos, jetbrains): ctrl-alt-shift-d Deploy, ctrl-alt-shift-r Retrieve, ctrl-alt-shift-m Deploy Modified, ctrl-alt-shift-c Compare (cmd-alt-d is the macOS Dock toggle).
 - Setting salesforce.deploy_on_save off|file; cmd-s -> save then background quick deploy; toast result.
 - Modals sized to content (scope, retrieve, new component).
 

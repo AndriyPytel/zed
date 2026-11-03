@@ -1822,15 +1822,15 @@
   {
     "context": "Editor || ProjectPanel",
     "bindings": {
-      "cmd-alt-d": "salesforce::DeployContext",
-      "cmd-alt-r": "salesforce::RetrieveContext",
-      "cmd-alt-shift-d": "salesforce::DeployModified",
+      "ctrl-alt-shift-d": "salesforce::DeployContext",
+      "ctrl-alt-shift-r": "salesforce::RetrieveContext",
+      "ctrl-alt-shift-m": "salesforce::DeployModified",
     },
   },
   {
     "context": "Editor",
     "bindings": {
-      "cmd-alt-c": "salesforce::CompareContext",
+      "ctrl-alt-shift-c": "salesforce::CompareContext",
     },
   },
 ]

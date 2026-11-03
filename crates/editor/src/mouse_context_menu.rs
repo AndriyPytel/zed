@@ -305,9 +305,9 @@ pub fn deploy_context_menu(
                 .action("Paste", Box::new(Paste))
                 .when_some(salesforce_path, |builder, path| {
                     builder.separator().submenu("Salesforce", move |menu, _, _| {
-                        menu.action("Compare with Server", Box::new(zed_actions::salesforce::ComparePath { path: path.clone() }))
-                            .action("Deploy to Server", Box::new(zed_actions::salesforce::DeployFile { path: path.clone() }))
-                            .action("Retrieve from Server", Box::new(zed_actions::salesforce::RetrieveFile { path: path.clone() }))
+                        menu.action("Compare with Server", Box::new(zed_actions::salesforce::CompareContext))
+                            .action("Deploy to Server", Box::new(zed_actions::salesforce::DeployContext))
+                            .action("Retrieve from Server", Box::new(zed_actions::salesforce::RetrieveContext))
                             .action("Open in Org", Box::new(zed_actions::salesforce::OpenInOrg { path: path.clone() }))
                     })
                 })
