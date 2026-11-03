@@ -41,14 +41,19 @@ Status: ✅ done+verified in app · 🟡 done, not verified in app · 🔧 in pr
 - 🔧 Local images in chat (agents-ux-dev)
 - ✅ Id link in chat opens the record (user verified)
 
-## Round 4 (2026-11-03 20:45)
-- 🟡 Inner tabs: Rename (double-click / menu); +/− toolbar buttons removed
-- 🟡 Configure Logging modal (Debug Levels + Trace Flags), Log Analyzer levels row + Trace me
-- 🟡 Levels row IC grid: label above dropdown, one row
-- 🟡 Saved deployments (Gearset-like): definitions, git-diff source, history, Deployments panel, Quick Deploy
-- 🟡 Session cost for all sessions (from Prime jsonl); AI Usage ring via `agent.ai_usage.command` (~/.local/bin/claude-usage)
-- 🟡 Apex completion (apex_assist), file actions menus, New ▸ components, project panel header/meta hiding, New Session ⌄, local images
-- ⬜ New ▸ Static Resource has no handler
+## Round 4 (2026-11-03 20:45) — live check 21:40
+- ✅ Apex completion: SOQL fields/keywords/operators/picklist values/`Owner.` paths; List/Set/Map → `<|>`
+- 🔧 Completion in SOQL panel and Anonymous Apex editors; auto-trigger while typing (sf-polish2-dev)
+- ✅ Editor/tab menu Salesforce ▸ Compare / Deploy / Retrieve / Open in Org; Compare = split diff, server left
+- ✅ New ▸ Apex Class (context order), modal, file opens; Static Resource wired
+- ✅ Project panel header, ⋮ Show Hidden / Hide *-meta.xml
+- ✅ Saved deployments: Save as…, Saved:, Deployments panel, Validate run + history
+- 🔧 Deploy output readability, Deployments empty state, Configure Logging layout (sf-polish2-dev)
+- ✅ Configure Logging loads Debug Levels + Trace Flags
+- ✅ Inner tab Rename
+- ✅ Sessions list: cost + time on the title row; New Session ⌄ with icons and ✓; AI Usage ring + popover (Claude weekly 25%)
+- ✅ Chat: local images (absolute, relative); context "34k / 290k"
+- ⬜ Claude Agent in the agent menu: install from Manage Agents (registry `claude-acp`)
 
 ## Tooling
 - ✅ Apex LSP: `aer` v1.4.48 in ~/.local/bin, `aer lsp` starts
