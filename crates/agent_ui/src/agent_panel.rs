@@ -49,8 +49,8 @@ use crate::{
     NewNativeAgentThreadFromSummary,
 };
 use crate::{
-    AgentDiffPane, ConversationView, CopyThreadToClipboard, Follow, LoadThreadFromClipboard,
-    NewTerminalThread, NewThread, OpenActiveThreadAsMarkdown, OpenAgentDiff, RenameSelectedThread,
+    AgentDiffPane, ConversationItem, ConversationView, CopyThreadToClipboard, Follow, LoadThreadFromClipboard,
+    NewTerminalThread, NewThread, OpenActiveThreadAsMarkdown, OpenAgentDiff, OpenThreadInTab, RenameSelectedThread,
     ResetFastModeWarnings, ResetTrialEndUpsell, ResetTrialUpsell, ShowAllSidebarThreadMetadata,
     ShowThreadMetadata, ToggleNewThreadMenu, ToggleOptionsMenu,
     conversation_view::{
@@ -492,6 +492,16 @@ pub fn init(cx: &mut App) {
                     if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
                         panel.update(cx, |panel, cx| {
                             panel.reset_agent_zoom(window, cx);
+                        });
+                    }
+                })
+                .register_action(|workspace, _: &OpenThreadInTab, window, cx| {
+                    if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
+                        panel.update(cx, |panel, cx| {
+                            if let Some(conversation_view) = panel.active_conversation_view().cloned()
+                            {
+                                panel.open_thread_in_center(conversation_view, window, cx);
+                            }
                         });
                     }
                 })
@@ -1129,6 +1139,8 @@ pub struct AgentPanel {
     last_created_entry_kind: AgentPanelEntryKind,
     draft_thread: Option<Entity<ConversationView>>,
     retained_threads: HashMap<ThreadId, Entity<ConversationView>>,
+    hosted_threads: HashMap<ThreadId, Entity<ConversationView>>,
+    _center_activity_subscription: Option<Subscription>,
     terminals: HashMap<TerminalId, AgentTerminal>,
     pending_terminal_spawn: Option<TerminalId>,
     #[cfg(test)]
@@ -1550,6 +1562,8 @@ impl AgentPanel {
             draft_thread: None,
             persist_selected_agent_task: Task::ready(()),
             retained_threads: HashMap::default(),
+            hosted_threads: HashMap::default(),
+            _center_activity_subscription: None,
             terminals: HashMap::default(),
             pending_terminal_spawn: None,
             #[cfg(test)]
@@ -3789,6 +3803,92 @@ impl AgentPanel {
         true
     }
 
+    pub fn open_thread_in_center(
+        &mut self,
+        conversation_view: Entity<ConversationView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        let thread_id = conversation_view.read(cx).thread_id;
+
+        if !self.hosted_threads.contains_key(&thread_id) {
+            self.remove_retained_thread(&thread_id);
+            let entity_id = conversation_view.entity_id();
+            if self
+                .draft_thread
+                .as_ref()
+                .is_some_and(|draft| draft.entity_id() == entity_id)
+            {
+                self.draft_thread = None;
+                self._draft_editor_observation = None;
+            }
+            let was_active = matches!(
+                &self.base_view,
+                BaseView::AgentThread { conversation_view } if conversation_view.entity_id() == entity_id
+            );
+            if was_active {
+                self.base_view = BaseView::Uninitialized;
+            }
+            self.hosted_threads
+                .insert(thread_id, conversation_view.clone());
+            if was_active {
+                self.activate_draft(false, AgentThreadSource::AgentPanel, window, cx);
+                cx.emit(AgentPanelEvent::ActiveViewChanged);
+            }
+        }
+
+        if self._center_activity_subscription.is_none() {
+            self._center_activity_subscription =
+                Some(cx.subscribe(&workspace, |_, _, event: &workspace::Event, cx| {
+                    if matches!(event, workspace::Event::ActiveItemChanged) {
+                        cx.emit(AgentPanelEvent::ActiveViewChanged);
+                    }
+                }));
+        }
+
+        let panel = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                let existing = workspace
+                    .items_of_type::<ConversationItem>(cx)
+                    .find(|item| item.read(cx).thread_id(cx) == thread_id);
+                if let Some(item) = existing {
+                    workspace.activate_item(&item, true, true, window, cx);
+                } else {
+                    let item = cx.new(|cx| ConversationItem::new(conversation_view, panel, cx));
+                    workspace.add_item_to_active_pane(Box::new(item), None, true, window, cx);
+                }
+            });
+        });
+    }
+
+    pub fn open_thread_in_center_by_id(
+        &mut self,
+        thread_id: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let conversation_view = self.hosted_threads.get(&thread_id).cloned().or_else(|| {
+            self.active_conversation_view()
+                .filter(|view| view.read(cx).thread_id == thread_id)
+                .cloned()
+        });
+        if let Some(conversation_view) = conversation_view {
+            self.open_thread_in_center(conversation_view, window, cx);
+        }
+    }
+
+    pub(crate) fn release_hosted_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
+        if let Some(conversation_view) = self.hosted_threads.remove(&thread_id) {
+            self.insert_retained_thread(thread_id, conversation_view, cx);
+            self.cleanup_retained_threads(cx);
+            cx.emit(AgentPanelEvent::ActiveViewChanged);
+        }
+    }
+
     fn copy_thread_to_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.active_native_agent_thread(cx) else {
             Self::show_deferred_toast(&self.workspace, "No active native thread to copy", cx);
@@ -4147,6 +4247,7 @@ impl AgentPanel {
             .into_iter()
             .cloned()
             .chain(self.retained_threads.values().cloned())
+            .chain(self.hosted_threads.values().cloned())
             .collect()
     }
 
@@ -4509,6 +4610,11 @@ impl AgentPanel {
             store.update(cx, |store, cx| {
                 store.unarchive(thread_id, cx);
             });
+        }
+
+        if self.hosted_threads.contains_key(&thread_id) {
+            cx.emit(AgentPanelEvent::ActiveViewChanged);
+            return;
         }
 
         // Check if the active view already holds this thread.
@@ -5724,6 +5830,8 @@ impl AgentPanel {
                                         }
                                     });
                                 }
+
+                                menu = menu.action("Open Thread in Tab", Box::new(OpenThreadInTab));
 
                                 let root_thread_view =
                                     conversation_view.read(cx).root_thread_view();

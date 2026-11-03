@@ -8,6 +8,7 @@ mod buffer_codegen;
 mod completion_provider;
 mod config_options;
 mod context;
+mod conversation_item;
 mod context_server_configuration;
 pub(crate) mod conversation_view;
 mod diagnostics;
@@ -85,6 +86,7 @@ pub use crate::message_editor::MessageEditorEvent;
 pub use crate::thread_metadata_store::ThreadId;
 pub use agent_diff::{AgentDiffPane, AgentDiffToolbar};
 pub use conversation_view::open_markdown_in_workspace;
+pub use conversation_item::ConversationItem;
 pub use conversation_view::{ConversationView, StateChange};
 pub use external_source_prompt::ExternalSourcePrompt;
 pub(crate) use mode_selector::ModeSelector;
@@ -332,6 +334,8 @@ actions!(
         OpenAgentDiff,
         /// Copies the current thread to the clipboard as JSON for debugging.
         CopyThreadToClipboard,
+        /// Moves the current agent thread from the panel into a center pane tab.
+        OpenThreadInTab,
         /// Loads a thread from the clipboard JSON for debugging.
         LoadThreadFromClipboard,
         /// Reruns the rules-to-skills migration.

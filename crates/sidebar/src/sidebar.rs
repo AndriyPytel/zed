@@ -17,7 +17,7 @@ use agent_ui::threads_archive_view::{
 };
 use agent_ui::{
     AcpThreadImportOnboarding, Agent, AgentPanel, AgentPanelEvent, AgentThreadSource,
-    ArchiveSelectedThread, CrossChannelImportOnboarding, DEFAULT_THREAD_TITLE, NewTerminalThread,
+    ArchiveSelectedThread, ConversationItem, CrossChannelImportOnboarding, DEFAULT_THREAD_TITLE, NewTerminalThread,
     NewThread, RenameSelectedThread, TerminalId, ThreadId, ThreadImportModal,
     ThreadTitleRegenerationResult, channels_with_threads, import_threads_from_other_channels,
 };
@@ -1232,15 +1232,19 @@ impl Sidebar {
         }
 
         let panel = agent_panel.read(cx);
+        let center_view = active_workspace
+            .read(cx)
+            .active_item_as::<ConversationItem>(cx)
+            .map(|item| item.read(cx).conversation_view().clone());
+        let focused_view = center_view.as_ref().or(panel.active_conversation_view());
+        let focused_thread = focused_view.and_then(|view| view.read(cx).root_thread(cx));
 
         if let Some(pending_thread_id) = self.pending_thread_activation {
-            let panel_thread_id = panel
-                .active_conversation_view()
-                .map(|cv| cv.read(cx).parent_id());
+            let panel_thread_id = focused_view.map(|cv| cv.read(cx).parent_id());
 
             if panel_thread_id == Some(pending_thread_id) {
-                let session_id = panel
-                    .active_agent_thread(cx)
+                let session_id = focused_thread
+                    .as_ref()
                     .map(|thread| thread.read(cx).session_id().clone());
                 self.active_entry = Some(ActiveEntry::Thread {
                     thread_id: pending_thread_id,
@@ -1254,19 +1258,22 @@ impl Sidebar {
             return false;
         }
 
-        if let Some(terminal_id) = panel.active_terminal_id() {
+        if let Some(terminal_id) = panel
+            .active_terminal_id()
+            .filter(|_| center_view.is_none())
+        {
             self.active_entry = Some(ActiveEntry::Terminal {
                 terminal_id,
                 workspace: active_workspace,
             });
-        } else if let Some(thread_id) = panel.active_thread_id(cx) {
+        } else if let Some(thread_id) = focused_view.map(|view| view.read(cx).parent_id()) {
             let is_archived = ThreadMetadataStore::global(cx)
                 .read(cx)
                 .entry(thread_id)
                 .is_some_and(|m| m.archived);
             if !is_archived {
-                let session_id = panel
-                    .active_agent_thread(cx)
+                let session_id = focused_thread
+                    .as_ref()
                     .map(|thread| thread.read(cx).session_id().clone());
                 self.active_entry = Some(ActiveEntry::Thread {
                     thread_id,
@@ -3719,13 +3726,11 @@ impl Sidebar {
     fn load_agent_thread_in_workspace(
         workspace: &Entity<Workspace>,
         metadata: &ThreadMetadata,
-        focus: bool,
         window: &mut Window,
         cx: &mut App,
     ) {
         let load_thread = |agent_panel: Entity<AgentPanel>,
                            metadata: &ThreadMetadata,
-                           focus: bool,
                            window: &mut Window,
                            cx: &mut App| {
             agent_panel.update(cx, |panel, cx| {
@@ -3734,7 +3739,7 @@ impl Sidebar {
                     metadata.thread_id,
                     Some(metadata.folder_paths().clone()),
                     metadata.title.clone(),
-                    focus,
+                    false,
                     AgentThreadSource::Sidebar,
                     window,
                     cx,
@@ -3750,13 +3755,9 @@ impl Sidebar {
         });
 
         if let Some(agent_panel) = existing_panel {
-            load_thread(agent_panel, metadata, focus, window, cx);
-            workspace.update(cx, |workspace, cx| {
-                if focus {
-                    workspace.focus_panel::<AgentPanel>(window, cx);
-                } else {
-                    workspace.reveal_panel::<AgentPanel>(window, cx);
-                }
+            load_thread(agent_panel.clone(), metadata, window, cx);
+            agent_panel.update(cx, |panel, cx| {
+                panel.open_thread_in_center_by_id(metadata.thread_id, window, cx);
             });
             return;
         }
@@ -3772,12 +3773,10 @@ impl Sidebar {
                     workspace.add_panel(panel.clone(), window, cx);
                     panel.clone()
                 });
-                load_thread(panel, &metadata, focus, window, cx);
-                if focus {
-                    workspace.focus_panel::<AgentPanel>(window, cx);
-                } else {
-                    workspace.reveal_panel::<AgentPanel>(window, cx);
-                }
+                load_thread(panel.clone(), &metadata, window, cx);
+                panel.update(cx, |panel, cx| {
+                    panel.open_thread_in_center_by_id(metadata.thread_id, window, cx);
+                });
             })?;
 
             anyhow::Ok(())
@@ -3976,9 +3975,11 @@ impl Sidebar {
         };
 
         if self.is_thread_active_in_workspace(&metadata.thread_id, workspace, cx) {
-            workspace.update(cx, |workspace, cx| {
-                workspace.focus_panel::<AgentPanel>(window, cx);
-            });
+            if let Some(panel) = workspace.read(cx).panel::<AgentPanel>(cx) {
+                panel.update(cx, |panel, cx| {
+                    panel.open_thread_in_center_by_id(metadata.thread_id, window, cx);
+                });
+            }
             return;
         }
 
@@ -4000,7 +4001,7 @@ impl Sidebar {
             }
         });
 
-        Self::load_agent_thread_in_workspace(workspace, metadata, true, window, cx);
+        Self::load_agent_thread_in_workspace(workspace, metadata, window, cx);
 
         self.update_entries(cx);
     }
@@ -4020,7 +4021,7 @@ impl Sidebar {
             .update(cx, |multi_workspace, window, cx| {
                 window.activate_window();
                 multi_workspace.activate(workspace.clone(), None, window, cx);
-                Self::load_agent_thread_in_workspace(&workspace, &metadata, true, window, cx);
+                Self::load_agent_thread_in_workspace(&workspace, &metadata, window, cx);
             })
             .log_err()
             .is_some();
@@ -4567,7 +4568,7 @@ impl Sidebar {
                     workspace: workspace.clone(),
                 });
                 self.activate_workspace(&workspace, window, cx);
-                Self::load_agent_thread_in_workspace(&workspace, metadata, true, window, cx);
+                Self::load_agent_thread_in_workspace(&workspace, metadata, window, cx);
                 true
             }
             ActivatableEntry::Terminal {
@@ -6052,7 +6053,7 @@ impl Sidebar {
                     workspace: workspace.clone(),
                 });
                 self.update_entries(cx);
-                Self::load_agent_thread_in_workspace(workspace, metadata, false, window, cx);
+                Self::load_agent_thread_in_workspace(workspace, metadata, window, cx);
             }
             ThreadSwitcherSelection::Terminal {
                 metadata,
@@ -6100,7 +6101,7 @@ impl Sidebar {
                 });
                 self.update_entries(cx);
                 self.dismiss_thread_switcher(cx);
-                Self::load_agent_thread_in_workspace(workspace, metadata, true, window, cx);
+                Self::load_agent_thread_in_workspace(workspace, metadata, window, cx);
             }
             ThreadSwitcherSelection::Terminal {
                 metadata,
@@ -6194,7 +6195,6 @@ impl Sidebar {
                                 Self::load_agent_thread_in_workspace(
                                     original_ws,
                                     metadata,
-                                    false,
                                     window,
                                     cx,
                                 );
