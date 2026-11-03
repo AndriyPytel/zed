@@ -1,5 +1,6 @@
 mod anonymous_apex;
 pub mod apex_soap;
+mod deployments;
 pub mod inventory;
 pub mod log_analyzer;
 pub mod log_parser;
@@ -23,6 +24,7 @@ pub use anonymous_apex::AnonymousApexPanel;
 pub use log_analyzer::LogAnalyzerPanel;
 pub use status_item::SalesforceStatusItem;
 pub use soql_panel::SoqlQueryPanel;
+pub use deployments::DeploymentsPanel;
 
 use gpui::{App, Context, Window, actions};
 use scope_modal::{Contents, Mode, ScopeRequest};
@@ -48,6 +50,8 @@ actions!(
         /// Runs the query in the SOQL Query panel.
         RunSoqlQuery,
         /// Opens the deployment scope with the locally modified components checked.
+        /// Toggles the Deployments panel.
+        ToggleDeployments,
         DeployModified,
         /// Opens the deployment scope with every component checked.
         DeployAll,
@@ -76,6 +80,12 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+        workspace.register_action(|workspace, _: &ConfigureLogging, window, cx| {
+            logging_modal::open(workspace, None, window, cx);
+        });
+        workspace.register_action(|workspace, _: &ToggleDeployments, window, cx| {
+            workspace.toggle_panel_focus::<DeploymentsPanel>(window, cx);
+        });
 fn register_transfer_actions(workspace: &mut Workspace) {
     fn open_scope(
         workspace: &mut Workspace,

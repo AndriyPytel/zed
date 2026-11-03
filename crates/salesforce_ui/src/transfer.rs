@@ -11,6 +11,7 @@ pub struct DeployOptions {
     pub ignore_warnings: bool,
     pub check_only: bool,
     pub test_level: Option<&'static str>,
+    pub tests: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -21,11 +22,70 @@ pub enum Job {
     Push { username: Option<String> },
     Pull { username: Option<String> },
     Delete { keys: Vec<Key>, username: String, check_only: bool },
+    QuickDeploy { job_id: String, username: String },
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunSummary {
+    pub success: bool,
+    pub deploy_id: Option<String>,
+    pub components: u32,
+    pub tests: u32,
+    pub failures: String,
+}
+
+#[derive(Default)]
 pub struct JobOutput {
     pub text: String,
     pub diffs: Vec<(PathBuf, PathBuf)>,
+    pub summary: Option<RunSummary>,
+}
+
+const SUMMARY_FAILURES: usize = 3;
+
+pub fn summarize(envelope: &Value) -> RunSummary {
+    let result = &envelope["result"];
+    let mut failures: Vec<String> = result["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|file| file["state"].as_str() == Some("Failed"))
+        .map(|file| {
+            let name = file["fullName"].as_str().unwrap_or("");
+            format!("{name}: {}", file["error"].as_str().map(strip_position).unwrap_or("failed"))
+        })
+        .collect();
+    failures.extend(
+        result["details"]["runTestResult"]["failures"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|failure| format!("{}.{}", failure["name"].as_str().unwrap_or(""), failure["methodName"].as_str().unwrap_or(""))),
+    );
+    if !result.is_object() {
+        failures.push(envelope["message"].as_str().unwrap_or("sf command failed").to_string());
+    }
+    let more = failures.len().saturating_sub(SUMMARY_FAILURES);
+    failures.truncate(SUMMARY_FAILURES);
+    let mut text = failures.join("; ");
+    if more > 0 {
+        text.push_str(&format!("; and {more} more"));
+    }
+    RunSummary {
+        success: render_result("", envelope).0,
+        deploy_id: result["id"].as_str().map(str::to_string),
+        components: result["numberComponentsTotal"].as_u64().unwrap_or(0) as u32,
+        tests: result["numberTestsTotal"].as_u64().unwrap_or(0) as u32,
+        failures: text,
+    }
+}
+
+pub fn quick_deploy_args(job_id: &str, username: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["project", "deploy", "quick", "--wait", "30", "--job-id", job_id]
+        .map(str::to_string)
+        .to_vec();
+    args.extend(org_args(Some(username)));
+    args
 }
 
 fn metadata_args(keys: &[Key]) -> Vec<String> {
@@ -56,6 +116,11 @@ pub fn deploy_args(keys: &[Key], options: &DeployOptions, username: &str) -> Vec
     }
     if let Some(level) = options.test_level {
         args.extend(["--test-level".to_string(), level.to_string()]);
+        if level == "RunSpecifiedTests" {
+            for test in &options.tests {
+                args.extend(["--tests".to_string(), test.clone()]);
+            }
+        }
     }
     args.extend(org_args(Some(username)));
     args
@@ -284,6 +349,11 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
     let failed = |title: &str, error: anyhow::Error| JobOutput {
         text: format!("{title}\nError: {error}"),
         diffs: Vec::new(),
+        summary: None,
+    };
+    let failed_with_summary = |title: &str, error: anyhow::Error| JobOutput {
+        summary: Some(RunSummary { failures: error.to_string(), ..Default::default() }),
+        ..failed(title, error)
     };
     match job {
         Job::Deploy { keys, options, username } => {
@@ -293,8 +363,23 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                 keys.len()
             );
             match run(deploy_args(&keys, &options, &username)).await {
-                Ok(envelope) => JobOutput { text: render_result(&title, &envelope).1, diffs: Vec::new() },
-                Err(error) => failed(&title, error),
+                Ok(envelope) => JobOutput {
+                    text: render_result(&title, &envelope).1,
+                    diffs: Vec::new(),
+                    summary: Some(summarize(&envelope)),
+                },
+                Err(error) => failed_with_summary(&title, error),
+            }
+        }
+        Job::QuickDeploy { job_id, username } => {
+            let title = format!("Quick deploying validation {job_id} to {username}");
+            match run(quick_deploy_args(&job_id, &username)).await {
+                Ok(envelope) => JobOutput {
+                    text: render_result(&title, &envelope).1,
+                    diffs: Vec::new(),
+                    summary: Some(summarize(&envelope)),
+                },
+                Err(error) => failed_with_summary(&title, error),
             }
         }
         Job::Delete { keys, username, check_only } => {
@@ -304,21 +389,21 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                 keys.len()
             );
             match run(delete_args(&keys, &username, check_only)).await {
-                Ok(envelope) => JobOutput { text: render_result(&title, &envelope).1, diffs: Vec::new() },
+                Ok(envelope) => JobOutput { text: render_result(&title, &envelope).1, diffs: Vec::new(), summary: None },
                 Err(error) => failed(&title, error),
             }
         }
         Job::Push { username } => {
             let title = "Pushing metadata with source tracking";
             match run(tracking_args("deploy", username.as_deref())).await {
-                Ok(envelope) => JobOutput { text: render_result(title, &envelope).1, diffs: Vec::new() },
+                Ok(envelope) => JobOutput { text: render_result(title, &envelope).1, diffs: Vec::new(), summary: None },
                 Err(error) => failed(title, error),
             }
         }
         Job::Pull { username } => {
             let title = "Pulling metadata with source tracking";
             match run(tracking_args("retrieve", username.as_deref())).await {
-                Ok(envelope) => JobOutput { text: render_result(title, &envelope).1, diffs: Vec::new() },
+                Ok(envelope) => JobOutput { text: render_result(title, &envelope).1, diffs: Vec::new(), summary: None },
                 Err(error) => failed(title, error),
             }
         }
@@ -345,7 +430,7 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                         text.push('\n');
                         text.push_str(&line);
                     }
-                    JobOutput { text, diffs: Vec::new() }
+                    JobOutput { text, diffs: Vec::new(), summary: None }
                 }
                 Err(error) => failed(&title, error),
             }
@@ -366,7 +451,7 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                     for added in &plan.added {
                         text.push_str(&format!("\nAdded: {}", added.display()));
                     }
-                    JobOutput { text, diffs: plan.diffs }
+                    JobOutput { text, diffs: plan.diffs, summary: None }
                 }
                 Err(error) => failed(&title, error),
             }
@@ -395,6 +480,36 @@ mod tests {
             args.join(" "),
             "project deploy start --wait 30 --metadata ApexClass:A --metadata Layout:Account-My Layout --ignore-errors --dry-run --test-level RunLocalTests --target-org me@x.com"
         );
+    }
+
+    #[test]
+    fn specified_tests_are_passed_only_with_run_specified_tests() {
+        let mut options = DeployOptions { test_level: Some("RunSpecifiedTests"), tests: vec!["ATest".into(), "BTest".into()], ..Default::default() };
+        let joined = deploy_args(&keys()[..1], &options, "me").join(" ");
+        assert!(joined.contains("--test-level RunSpecifiedTests --tests ATest --tests BTest --target-org me"));
+        options.test_level = Some("RunLocalTests");
+        assert!(!deploy_args(&keys()[..1], &options, "me").contains(&"--tests".to_string()));
+    }
+
+    #[test]
+    fn quick_deploy_arguments() {
+        assert_eq!(
+            quick_deploy_args("0AfXX", "me@x.com").join(" "),
+            "project deploy quick --wait 30 --job-id 0AfXX --target-org me@x.com"
+        );
+    }
+
+    #[test]
+    fn summary_of_success_and_failure() {
+        let ok = summarize(&fixture("deploy_ok.json"));
+        assert!(ok.success);
+        assert!(ok.failures.is_empty());
+        let with_id = summarize(&serde_json::json!({"status": 0, "result": {"id": "0Af1", "numberComponentsTotal": 4, "numberTestsTotal": 2}}));
+        assert_eq!((with_id.deploy_id.as_deref(), with_id.components, with_id.tests), (Some("0Af1"), 4, 2));
+        let failed = summarize(&fixture("deploy_failed.json"));
+        assert!(!failed.success);
+        assert!(!failed.failures.is_empty());
+        assert!(failed.deploy_id.is_some());
     }
 
     #[test]

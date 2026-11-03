@@ -194,6 +194,35 @@ pub async fn modified_components(root: &Path, dirs: &[String]) -> Result<Vec<Key
     components_for_paths(root, &files).await
 }
 
+pub fn parse_changed_names(names: &str, top_level: &Path) -> Vec<PathBuf> {
+    names
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| top_level.join(name.trim_matches('"')))
+        .filter(|path| path.exists())
+        .collect()
+}
+
+/// Files that differ between `since` and the working tree (tracked diff plus untracked), mapped to components like [`modified_components`].
+pub async fn changed_since(root: &Path, dirs: &[String], since: &str) -> Result<Vec<Key>> {
+    let top_level = git_output(root, &["rev-parse", "--show-toplevel"]).await?;
+    let top_level = PathBuf::from(top_level.trim());
+    let mut diff = vec!["diff", "--name-only", since, "--"];
+    diff.extend(dirs.iter().map(String::as_str));
+    let mut untracked = vec!["ls-files", "--others", "--exclude-standard", "--"];
+    untracked.extend(dirs.iter().map(String::as_str));
+    let names = format!("{}\n{}", git_output(root, &diff).await?, git_output(root, &untracked).await?);
+    let files: Vec<PathBuf> = parse_changed_names(&names, &top_level)
+        .into_iter()
+        .filter(|path| dirs.iter().any(|dir| path.starts_with(root.join(dir))))
+        .collect();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    components_for_paths(root, &files).await
+}
+
 pub async fn server_components(
     username: &str,
     root: &Path,
@@ -267,6 +296,16 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
         let mut envelope: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         envelope["result"].take()
+    }
+
+    #[test]
+    fn changed_names_skip_deleted_files() {
+        let dir = std::env::temp_dir().join(format!("zed-sf-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.cls"), "").unwrap();
+        let found = parse_changed_names("a.cls\ngone.cls\n\n", &dir);
+        assert_eq!(found, vec![dir.join("a.cls")]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

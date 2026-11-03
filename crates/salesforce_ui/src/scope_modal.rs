@@ -1,12 +1,13 @@
 use crate::inventory::{
     Cache, load_cache, local_components, modified_components, now_secs, package_dirs, save_cache,
-    server_components, state_dir, age_label, components_for_paths,
+    server_components, state_dir, age_label, components_for_paths, changed_since,
 };
 use crate::org::load_orgs;
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::scope::{Check, Filters, Key, NodeKind, Status, Tree, classify};
 use crate::panel_kit::working_directory;
-use crate::transfer::{Comparison, DeployOptions, Job, run_job};
+use crate::deployments::{self, store};
+use crate::transfer::{Comparison, DeployOptions, Job, JobOutput, run_job};
 use collections::HashSet;
 use editor::Editor;
 use git_ui_core::file_diff_view::FileDiffView;
@@ -24,8 +25,10 @@ use project::Project;
 use util::ResultExt;
 use workspace::{ModalView, Toast, Workspace, notifications::NotificationId};
 
-const TEST_LEVELS: [&str; 5] = ["<Default>", "NoTestRun", "RunSpecifiedTests", "RunLocalTests", "RunAllTestsInOrg"];
-const CONTENTS: [&str; 3] = ["Custom", "Modified", "All"];
+pub const TEST_LEVELS: [&str; 5] = ["<Default>", "NoTestRun", "RunSpecifiedTests", "RunLocalTests", "RunAllTestsInOrg"];
+const SPECIFIED_TESTS_LEVEL: usize = 2;
+const CONTENTS: [&str; 4] = ["Custom", "Modified", "All", "Git diff since…"];
+const ALL_CONTENTS: [Contents; 4] = [Contents::Custom, Contents::Modified, Contents::All, Contents::GitDiff];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -38,6 +41,7 @@ pub enum Contents {
     Custom,
     Modified,
     All,
+    GitDiff,
 }
 
 pub struct ScopeRequest {
@@ -50,22 +54,32 @@ pub fn open(workspace: &mut Workspace, request: ScopeRequest, window: &mut Windo
     let weak = cx.entity().downgrade();
     let project = workspace.project().clone();
     workspace.toggle_modal(window, cx, move |window, cx| {
-        ScopeModal::new(weak, project, request, window, cx)
+        ScopeModal::new(weak, project, request, None, window, cx)
     });
 }
 
-pub fn start_job(
-    workspace: WeakEntity<Workspace>,
-    root: PathBuf,
+pub fn open_definition(
+    workspace: &mut Workspace,
+    definition: store::Definition,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let weak = cx.entity().downgrade();
+    let project = workspace.project().clone();
+    let request = ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths: Vec::new() };
+    workspace.toggle_modal(window, cx, move |window, cx| {
+        ScopeModal::new(weak, project, request, Some(definition), window, cx)
+    });
+}
+
+fn open_output_tab(
+    workspace: &WeakEntity<Workspace>,
     title: &str,
-    job: Job,
     window: &mut Window,
     cx: &mut App,
-) {
-    let Some(entity) = workspace.upgrade() else {
-        return;
-    };
-    let editor = entity.update(cx, |workspace, cx| {
+) -> Option<Entity<Editor>> {
+    let entity = workspace.upgrade()?;
+    Some(entity.update(cx, |workspace, cx| {
         let editor = cx.new(|cx| {
             let mut editor = Editor::multi_line(window, cx);
             editor.set_read_only(true);
@@ -77,11 +91,47 @@ pub fn start_job(
         });
         workspace.add_item_to_active_pane(Box::new(editor.clone()), None, true, window, cx);
         editor
-    });
+    }))
+}
+
+pub fn show_output(workspace: &WeakEntity<Workspace>, title: &str, text: String, window: &mut Window, cx: &mut App) {
+    if let Some(editor) = open_output_tab(workspace, title, window, cx) {
+        write_output(&editor, text, window, cx);
+    }
+}
+
+pub type JobDone = Box<dyn FnOnce(&JobOutput, &mut App)>;
+
+pub fn start_job(
+    workspace: WeakEntity<Workspace>,
+    root: PathBuf,
+    title: &str,
+    job: Job,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    start_job_then(workspace, root, title, job, None, window, cx);
+}
+
+pub fn start_job_then(
+    workspace: WeakEntity<Workspace>,
+    root: PathBuf,
+    title: &str,
+    job: Job,
+    on_done: Option<JobDone>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(editor) = open_output_tab(&workspace, title, window, cx) else {
+        return;
+    };
     write_output(&editor, format!("{title}…"), window, cx);
     window
         .spawn(cx, async move |cx| {
             let output = cx.background_spawn(run_job(job, root)).await;
+            if let Some(on_done) = on_done {
+                cx.update(|_, cx| on_done(&output, cx)).log_err();
+            }
             editor
                 .update_in(cx, |editor, window, cx| {
                     editor.set_read_only(false);
@@ -294,7 +344,33 @@ pub struct ScopeModal {
     contents_menu: Entity<ContextMenu>,
     test_menu: Entity<ContextMenu>,
     source_menu: Entity<ContextMenu>,
+    saved_menu: Entity<ContextMenu>,
+    loaded_git: bool,
+    saved: Vec<store::Definition>,
+    loaded_name: Option<String>,
+    loaded_note: Option<String>,
+    pending_org: Option<String>,
+    tests: Entity<Editor>,
+    git_ref: Entity<Editor>,
+    naming: Option<Naming>,
     _org_subscription: gpui::Subscription,
+}
+
+struct Naming {
+    name: Entity<Editor>,
+    note: Entity<Editor>,
+}
+
+fn text_field(placeholder: &'static str, window: &mut Window, cx: &mut App) -> Entity<Editor> {
+    cx.new(|cx| {
+        let mut editor = Editor::single_line(window, cx);
+        editor.set_placeholder_text(placeholder, window, cx);
+        editor
+    })
+}
+
+fn set_field(editor: &Entity<Editor>, text: &str, window: &mut Window, cx: &mut App) {
+    editor.update(cx, |editor, cx| editor.set_text(text, window, cx));
 }
 
 impl EventEmitter<DismissEvent> for ScopeModal {}
@@ -327,13 +403,22 @@ impl ScopeModal {
         workspace: WeakEntity<Workspace>,
         project: Entity<Project>,
         request: ScopeRequest,
+        definition: Option<store::Definition>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let root = crate::panel_kit::working_directory(&project, cx);
         let org = cx.new(|cx| OrgSelector::new("sf-scope-org", project, window, cx));
-        let org_subscription = cx.subscribe_in(&org, window, |this, _, event, _, cx| match event {
-            OrgSelectorEvent::Changed => this.load_server(false, cx),
+        let org_subscription = cx.subscribe_in(&org, window, |this, _, event, window, cx| match event {
+            OrgSelectorEvent::Changed => {
+                if let Some(name) = this.pending_org.take() {
+                    let selected = this.org.update(cx, |org, cx| org.select(&name, window, cx));
+                    if selected {
+                        return;
+                    }
+                }
+                this.load_server(false, cx)
+            }
             OrgSelectorEvent::LoadFailed(message) => {
                 this.error = Some(message.clone());
                 cx.notify();
@@ -345,6 +430,7 @@ impl ScopeModal {
         };
         let package_dirs = package_dirs(&root).unwrap_or_default();
         let blank = ContextMenu::build(window, cx, |menu, _, _| menu);
+        let root_for_saved = root.clone();
         let mut this = Self {
             mode: request.mode,
             workspace,
@@ -373,11 +459,23 @@ impl ScopeModal {
             test_level: 0,
             contents_menu: blank.clone(),
             test_menu: blank.clone(),
-            source_menu: blank,
+            source_menu: blank.clone(),
+            saved_menu: blank,
+            loaded_git: false,
+            saved: store::load_definitions(&root_for_saved).unwrap_or_default(),
+            loaded_name: None,
+            loaded_note: None,
+            pending_org: None,
+            tests: text_field("Comma-separated test classes", window, cx),
+            git_ref: text_field("Git ref, e.g. main", window, cx),
+            naming: None,
             _org_subscription: org_subscription,
         };
-        this.rebuild_menus(window, cx);
         this.load_local(request.paths, cx);
+        if let Some(definition) = definition {
+            this.apply_definition(definition, window, cx);
+        }
+        this.rebuild_menus(window, cx);
         this
     }
 
@@ -399,7 +497,7 @@ impl ScopeModal {
                     Ok((local, modified, selected)) => {
                         this.local = Some(local);
                         this.modified = modified;
-                        if this.preselect_pending {
+                        if this.preselect_pending && !selected.is_empty() {
                             this.preselect = selected;
                         }
                         this.rebuild_tree(cx);
@@ -499,7 +597,7 @@ impl ScopeModal {
                 }
             }
             self.tree.reveal_checked(&mut self.filters);
-            self.contents = Contents::Custom;
+            self.contents = if self.git_source() { Contents::GitDiff } else { Contents::Custom };
         }
         self.apply_contents();
         self.refresh_rows(cx);
@@ -512,6 +610,7 @@ impl ScopeModal {
                 let modified: HashSet<Key> = self.modified.iter().cloned().collect();
                 self.tree.check_where(|key, status| status != Status::ServerOnly && modified.contains(key));
             }
+            Contents::GitDiff => {}
             Contents::All => {
                 self.tree.clear_all();
                 self.tree.set_all(true, &self.filters);
@@ -525,17 +624,14 @@ impl ScopeModal {
     }
 
     fn set_contents(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.contents = [Contents::Custom, Contents::Modified, Contents::All][index];
+        self.contents = ALL_CONTENTS[index];
         self.apply_contents();
         self.rebuild_menus(window, cx);
         self.refresh_rows(cx);
     }
 
     fn rebuild_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let contents = [Contents::Custom, Contents::Modified, Contents::All]
-            .iter()
-            .position(|candidate| *candidate == self.contents)
-            .unwrap_or(0);
+        let contents = ALL_CONTENTS.iter().position(|candidate| *candidate == self.contents).unwrap_or(0);
         self.contents_menu = Self::choice_menu(
             cx.entity().downgrade(),
             CONTENTS.iter().map(|label| label.to_string()).collect(),
@@ -552,6 +648,14 @@ impl ScopeModal {
                 this.test_level = index;
                 this.rebuild_menus(window, cx);
             },
+            window,
+            cx,
+        );
+        self.saved_menu = Self::choice_menu(
+            cx.entity().downgrade(),
+            self.saved.iter().map(|definition| definition.name.clone()).collect(),
+            self.saved.iter().position(|definition| Some(&definition.name) == self.loaded_name.as_ref()).unwrap_or(usize::MAX),
+            Self::load_saved,
             window,
             cx,
         );
@@ -597,6 +701,7 @@ impl ScopeModal {
             return;
         }
         let source_root = self.package_dirs.get(self.source_root).cloned().unwrap_or_default();
+        let mut on_done = None;
         let (title, job) = match (self.mode, merge) {
             (Mode::Deploy, _) => (
                 if self.check_only { "Salesforce: Validate" } else { "Salesforce: Deploy" },
@@ -607,15 +712,180 @@ impl ScopeModal {
                         ignore_warnings: self.ignore_warnings,
                         check_only: self.check_only,
                         test_level: (self.test_level > 0).then(|| TEST_LEVELS[self.test_level]),
+                        tests: store::split_tests(&self.tests.read(cx).text(cx)),
                     },
-                    username: org.username,
+                    username: org.username.clone(),
                 },
             ),
-            (Mode::Retrieve, false) => ("Salesforce: Retrieve", Job::Retrieve { keys, username: org.username, source_root }),
-            (Mode::Retrieve, true) => ("Salesforce: Retrieve for Merge", Job::RetrieveForMerge { keys, username: org.username, source_root }),
+            (Mode::Retrieve, false) => ("Salesforce: Retrieve", Job::Retrieve { keys, username: org.username.clone(), source_root }),
+            (Mode::Retrieve, true) => ("Salesforce: Retrieve for Merge", Job::RetrieveForMerge { keys, username: org.username.clone(), source_root }),
         };
-        start_job(self.workspace.clone(), self.root.clone(), title, job, window, cx);
+        if self.mode == Mode::Deploy {
+            let name = self.loaded_name.clone().unwrap_or_else(|| store::AD_HOC.to_string());
+            let org_name = org.alias.clone().unwrap_or_else(|| org.username.clone());
+            on_done = Some(deployments::history_recorder(
+                self.workspace.clone(),
+                self.root.clone(),
+                name,
+                org_name,
+                self.check_only,
+                self.loaded_note.clone(),
+            ));
+        }
+        start_job_then(self.workspace.clone(), self.root.clone(), title, job, on_done, window, cx);
         cx.emit(DismissEvent);
+    }
+
+    fn git_source(&self) -> bool {
+        self.loaded_git
+    }
+
+    fn apply_org(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.org.update(cx, |org, cx| org.select(&name, window, cx));
+        self.pending_org = (!selected).then_some(name);
+    }
+
+    fn apply_definition(&mut self, definition: store::Definition, window: &mut Window, cx: &mut Context<Self>) {
+        self.ignore_errors = definition.options.ignore_errors;
+        self.ignore_warnings = definition.options.ignore_warnings;
+        self.check_only = definition.options.check_only;
+        self.test_level = definition
+            .options
+            .test_level
+            .as_deref()
+            .and_then(|level| TEST_LEVELS.iter().position(|candidate| *candidate == level))
+            .unwrap_or(0);
+        set_field(&self.tests, &definition.options.tests.join(", "), window, cx);
+        let since = match &definition.source {
+            store::Source::GitDiff { since } => Some(since.clone()),
+            store::Source::Fixed => None,
+        };
+        self.loaded_git = since.is_some();
+        set_field(&self.git_ref, since.as_deref().unwrap_or_default(), window, cx);
+        self.apply_org(definition.org.clone(), window, cx);
+        self.preselect = definition.keys();
+        self.preselect_pending = true;
+        self.loaded_name = Some(definition.name.clone());
+        self.loaded_note = definition.note.clone();
+        if self.local.is_some() {
+            self.rebuild_tree(cx);
+        }
+        self.rebuild_menus(window, cx);
+    }
+
+    fn load_saved(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(definition) = self.saved.get(index).cloned() {
+            self.apply_definition(definition, window, cx);
+        }
+    }
+
+    fn current_definition(&self, name: String, note: String, cx: &App) -> Option<store::Definition> {
+        let org = self.selected_org(cx)?;
+        let git_ref = self.git_ref.read(cx).text(cx).trim().to_string();
+        let level = (self.test_level > 0).then(|| TEST_LEVELS[self.test_level].to_string());
+        Some(store::Definition {
+            name,
+            org: org.alias.unwrap_or(org.username),
+            components: self.tree.selected(&self.filters).iter().map(store::key_text).collect(),
+            options: store::Options {
+                ignore_errors: self.ignore_errors,
+                ignore_warnings: self.ignore_warnings,
+                check_only: self.check_only,
+                test_level: level,
+                tests: store::split_tests(&self.tests.read(cx).text(cx)),
+            },
+            source: if self.contents == Contents::GitDiff && !git_ref.is_empty() {
+                store::Source::GitDiff { since: git_ref }
+            } else {
+                store::Source::Fixed
+            },
+            note: (!note.trim().is_empty()).then(|| note.trim().to_string()),
+        })
+    }
+
+    fn start_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = text_field("Deployment name", window, cx);
+        let note = text_field("Note after deploy (optional)", window, cx);
+        set_field(&name, self.loaded_name.as_deref().unwrap_or_default(), window, cx);
+        set_field(&note, self.loaded_note.as_deref().unwrap_or_default(), window, cx);
+        window.focus(&name.focus_handle(cx), cx);
+        self.naming = Some(Naming { name, note });
+        cx.notify();
+    }
+
+    fn commit_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(naming) = &self.naming else {
+            return;
+        };
+        let name = naming.name.read(cx).text(cx).trim().to_string();
+        let note = naming.note.read(cx).text(cx);
+        if name.is_empty() {
+            return;
+        }
+        let Some(definition) = self.current_definition(name.clone(), note, cx) else {
+            return;
+        };
+        let existing = store::load_definitions(&self.root).unwrap_or_default();
+        if !store::exists(&existing, &name) {
+            self.write_definition(definition, window, cx);
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Overwrite saved deployment '{name}'?"),
+            None,
+            &["Overwrite", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await.log_err() == Some(0) {
+                this.update_in(cx, |this, window, cx| this.write_definition(definition, window, cx)).log_err();
+            }
+        })
+        .detach();
+    }
+
+    fn write_definition(&mut self, definition: store::Definition, window: &mut Window, cx: &mut Context<Self>) {
+        let mut all = store::load_definitions(&self.root).unwrap_or_default();
+        self.loaded_name = Some(definition.name.clone());
+        self.loaded_note = definition.note.clone();
+        store::upsert(&mut all, definition);
+        match store::save_definitions(&self.root, &all) {
+            Ok(()) => {
+                self.saved = store::load_definitions(&self.root).unwrap_or_default();
+                self.naming = None;
+                self.error = None;
+                deployments::notify_changed(cx);
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        self.rebuild_menus(window, cx);
+    }
+
+    fn resolve_git(&mut self, cx: &mut Context<Self>) {
+        let since = self.git_ref.read(cx).text(cx).trim().to_string();
+        if since.is_empty() {
+            return;
+        }
+        self.loaded_git = true;
+        let (root, dirs) = (self.root.clone(), self.package_dirs.clone());
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_spawn(async move { changed_since(&root, &dirs, &since).await }).await;
+            this.update(cx, |this, cx| {
+                match found {
+                    Ok(keys) => {
+                        let changed: HashSet<Key> = keys.into_iter().collect();
+                        this.tree.check_where(|key, status| status != Status::ServerOnly && changed.contains(key));
+                        this.error = None;
+                        this.refresh_rows(cx);
+                    }
+                    Err(error) => this.error = Some(error.to_string()),
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
     }
 
     fn toggle_filter(&mut self, which: Status, cx: &mut Context<Self>) {
@@ -719,13 +989,14 @@ impl Render for ScopeModal {
             Mode::Retrieve => ("Select Retrieval Scope", "Retrieve"),
         };
         let border = cx.theme().colors().border;
-        let contents_label = CONTENTS[[Contents::Custom, Contents::Modified, Contents::All]
-            .iter()
-            .position(|candidate| *candidate == self.contents)
-            .unwrap_or(0)];
+        let contents_label = CONTENTS[ALL_CONTENTS.iter().position(|candidate| *candidate == self.contents).unwrap_or(0)];
         let can_confirm = self.selected_org(cx).is_some() && !self.tree.selected(&self.filters).is_empty();
         let labeled = |label: &'static str, control: gpui::AnyElement| {
             h_flex().gap_2().items_center().child(div().min_w(px(90.)).child(Label::new(label).color(Color::Muted))).child(control)
+        };
+        let border_color = border;
+        let field = |editor: &Entity<Editor>, width: f32| {
+            div().w(px(width)).px_2().py_0p5().border_1().border_color(border_color).rounded_sm().child(editor.clone())
         };
         let mut options = h_flex().gap_4().items_center();
         if mode == Mode::Deploy {
@@ -739,6 +1010,9 @@ impl Render for ScopeModal {
                         .style(DropdownStyle::Outlined)
                         .trigger_size(ButtonSize::Compact),
                 );
+            if self.test_level == SPECIFIED_TESTS_LEVEL {
+                options = options.child(field(&self.tests, 300.));
+            }
         } else {
             options = options
                 .child(Label::new("Source root for unmatched retrieved files:").color(Color::Muted))
@@ -832,11 +1106,60 @@ impl Render for ScopeModal {
             .gap_2()
             .child(Headline::new(title).size(HeadlineSize::Small))
             .child(labeled("Connection:", div().w(px(520.)).child(self.org.clone()).into_any_element()))
+            .children((mode == Mode::Deploy).then(|| {
+                let can_save = self.selected_org(cx).is_some()
+                    && (self.contents == Contents::GitDiff || !self.tree.selected(&self.filters).is_empty());
+                labeled(
+                    "Saved:",
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            DropdownMenu::new(
+                                "sf-saved",
+                                self.loaded_name.clone().unwrap_or_else(|| "<None>".to_string()),
+                                self.saved_menu.clone(),
+                            )
+                            .style(DropdownStyle::Outlined)
+                            .trigger_size(ButtonSize::Compact),
+                        )
+                        .child(
+                            Button::new("sf-save-as", "Save as…")
+                                .disabled(!can_save)
+                                .on_click(cx.listener(|this, _, window, cx| this.start_naming(window, cx))),
+                        )
+                        .into_any_element(),
+                )
+            }))
+            .children(self.naming.as_ref().map(|naming| {
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().min_w(px(90.)).child(Label::new("Save as:").color(Color::Muted)))
+                    .child(field(&naming.name, 240.))
+                    .child(field(&naming.note, 300.))
+                    .child(
+                        Button::new("sf-save-commit", "Save")
+                            .style(ButtonStyle::Filled)
+                            .on_click(cx.listener(|this, _, window, cx| this.commit_save(window, cx))),
+                    )
+                    .child(Button::new("sf-save-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        this.naming = None;
+                        cx.notify();
+                    })))
+            }))
             .child(labeled(
                 "Contents:",
-                DropdownMenu::new("sf-contents", contents_label, self.contents_menu.clone())
-                    .style(DropdownStyle::Outlined)
-                    .trigger_size(ButtonSize::Compact)
+                h_flex()
+                    .gap_2()
+                    .child(
+                        DropdownMenu::new("sf-contents", contents_label, self.contents_menu.clone())
+                            .style(DropdownStyle::Outlined)
+                            .trigger_size(ButtonSize::Compact),
+                    )
+                    .children((self.contents == Contents::GitDiff).then(|| field(&self.git_ref, 200.)))
+                    .children((self.contents == Contents::GitDiff).then(|| {
+                        Button::new("sf-resolve", "Resolve").on_click(cx.listener(|this, _, _, cx| this.resolve_git(cx)))
+                    }))
                     .into_any_element(),
             ))
             .child(options)
