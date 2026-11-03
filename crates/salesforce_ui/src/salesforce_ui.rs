@@ -7,23 +7,29 @@ pub mod log_view;
 pub mod org;
 pub mod org_selector;
 pub mod panel_kit;
+pub mod open_org;
 pub mod query_result;
+pub mod record_id;
 pub mod scope;
 mod scope_modal;
 pub mod results_table;
 pub mod sf;
+pub mod status_item;
 pub mod soql_panel;
 pub mod transfer;
 
 pub use anonymous_apex::AnonymousApexPanel;
 pub use log_analyzer::LogAnalyzerPanel;
+pub use status_item::SalesforceStatusItem;
 pub use soql_panel::SoqlQueryPanel;
 
 use gpui::{App, Context, Window, actions};
 use scope_modal::{Contents, Mode, ScopeRequest};
 use std::path::PathBuf;
 use transfer::Job;
-use workspace::Workspace;
+use workspace::{Toast, Workspace, notifications::NotificationId};
+
+struct OpenInOrgToast;
 
 actions!(
     salesforce,
@@ -97,6 +103,20 @@ fn register_transfer_actions(workspace: &mut Workspace) {
     });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::ComparePath, window, cx| {
         scope_modal::compare_with_server(workspace, PathBuf::from(&action.path), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::OpenInOrg, window, cx| {
+        let root = panel_kit::working_directory(workspace.project(), cx);
+        let task = open_org::open_file_in_org(PathBuf::from(&action.path), root, cx);
+        cx.spawn_in(window, async move |workspace, cx| {
+            if let Err(error) = task.await {
+                workspace
+                    .update(cx, |workspace, cx| {
+                        workspace.show_toast(Toast::new(NotificationId::unique::<OpenInOrgToast>(), error.to_string()), cx)
+                    })
+                    .ok();
+            }
+        })
+        .detach();
     });
     workspace.register_action(|workspace, _: &PushMetadata, window, cx| {
         let root = panel_kit::working_directory(workspace.project(), cx);

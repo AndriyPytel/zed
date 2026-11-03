@@ -1,5 +1,5 @@
 use crate::apex_soap::{CATEGORIES, LEVELS, execute_anonymous};
-use crate::log_view::LogView;
+use crate::log_view::{LogEvent, LogView};
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::panel_kit::{splitter, tab_strip, working_directory};
 use crate::{RunAnonymousApex, ToggleAnonymousApex};
@@ -53,6 +53,7 @@ struct ApexTab {
     level_menus: Vec<Entity<ContextMenu>>,
     preset_menu: Entity<ContextMenu>,
     run: Option<Task<()>>,
+    _links: gpui::Subscription,
 }
 
 pub struct AnonymousApexPanel {
@@ -131,6 +132,10 @@ impl AnonymousApexPanel {
             editor
         });
         let log = cx.new(|cx| LogView::new(window, cx));
+        let links = cx.subscribe(&log, |this, _, event, cx| {
+            let LogEvent::OpenId(id) = event;
+            crate::open_org::open_record(&this.org, &this.project, id, cx);
+        });
         let preset = PRESETS[0].to_string();
         let preset_menu = ContextMenu::build(window, cx, |menu, _, _| menu);
         self.tabs.push(ApexTab {
@@ -143,6 +148,7 @@ impl AnonymousApexPanel {
             level_menus: Vec::new(),
             preset_menu,
             run: None,
+            _links: links,
         });
         self.active = self.tabs.len() - 1;
         self.rebuild_tab_menus(id, window, cx);

@@ -1018,6 +1018,13 @@ pub mod salesforce {
         pub path: String,
     }
 
+    /// Opens a component in the default org's browser UI.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct OpenInOrg {
+        pub path: String,
+    }
+
     /// Retrieves one component and diffs the local file against the server copy.
     #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
     #[action(namespace = salesforce, no_json)]

@@ -1,4 +1,5 @@
 use crate::CopyCell;
+use crate::record_id::is_id;
 use crate::query_result::{QueryResult, TreeNode, visible_nodes};
 use collections::HashSet;
 use gpui::{
@@ -13,6 +14,7 @@ use ui::{
 
 pub enum ResultsEvent {
     RowSelected(usize),
+    OpenId(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -29,6 +31,7 @@ pub struct ResultsTable {
     visible: Vec<usize>,
     mode: Mode,
     show_mode_toggle: bool,
+    link_ids: bool,
     selected: Option<(usize, usize)>,
     widths: Entity<RedistributableColumnsState>,
     interaction: Entity<TableInteractionState>,
@@ -65,12 +68,22 @@ impl ResultsTable {
             visible: Vec::new(),
             mode: Mode::Table,
             show_mode_toggle,
+            link_ids: false,
             selected: None,
             widths: column_widths(0, cx),
             interaction: cx.new(|cx| TableInteractionState::new(cx)),
             tree_scroll: gpui::UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    pub fn with_id_links(mut self) -> Self {
+        self.link_ids = true;
+        self
+    }
+
+    fn is_link(&self, value: &str) -> bool {
+        self.link_ids && is_id(value)
     }
 
     pub fn set_result(&mut self, result: QueryResult, cx: &mut Context<Self>) {
@@ -147,6 +160,8 @@ impl ResultsTable {
                                     .enumerate()
                                     .map(|(column, value)| {
                                         let selected = this.selected == Some((row, column));
+                                        let link = this.is_link(value);
+                                        let id = value.clone();
                                         div()
                                             .id(("cell", row * 1024 + column))
                                             .size_full()
@@ -157,9 +172,17 @@ impl ResultsTable {
                                             .when(selected, |cell| {
                                                 cell.bg(cx.theme().colors().element_selected)
                                             })
+                                            .when(link, |cell| {
+                                                cell.text_color(Color::Accent.color(cx))
+                                                    .cursor_pointer()
+                                                    .hover(|style| style.underline())
+                                            })
                                             .on_click(cx.listener(
                                                 move |this, _: &ClickEvent, window, cx| {
-                                                    this.select_cell(row, column, window, cx)
+                                                    this.select_cell(row, column, window, cx);
+                                                    if link {
+                                                        cx.emit(ResultsEvent::OpenId(id.clone()));
+                                                    }
                                                 },
                                             ))
                                             .child(value.clone())
@@ -185,6 +208,8 @@ impl ResultsTable {
                         let node = this.nodes.get(index)?;
                         let selected = this.selected == Some((index, 0));
                         let expanded = !this.collapsed.contains(&index);
+                        let link = node.value.as_deref().is_some_and(|value| this.is_link(value));
+                        let id = node.value.clone().unwrap_or_default();
                         let text = match &node.value {
                             Some(value) => format!("{}: {value}", node.label),
                             None => node.label.clone(),
@@ -202,9 +227,16 @@ impl ResultsTable {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.selected = Some((index, 0));
                                     this.focus_handle.focus(window, cx);
+                                    if link {
+                                        cx.emit(ResultsEvent::OpenId(id.clone()));
+                                    }
                                     cx.notify();
                                 }))
-                                .child(Label::new(text).size(LabelSize::Small)),
+                                .child(
+                                    Label::new(text)
+                                        .size(LabelSize::Small)
+                                        .when(link, |label| label.color(Color::Accent)),
+                                ),
                         )
                     })
                     .collect()

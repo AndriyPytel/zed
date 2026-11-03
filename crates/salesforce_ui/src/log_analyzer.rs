@@ -2,7 +2,7 @@ use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::panel_kit::{splitter, working_directory};
 use crate::query_result::QueryResult;
 use crate::results_table::{ResultsEvent, ResultsTable};
-use crate::log_view::LogView;
+use crate::log_view::{LogEvent, LogView};
 use crate::sf::run_sf;
 use crate::ToggleLogAnalyzer;
 use anyhow::Result;
@@ -83,6 +83,7 @@ pub struct LogAnalyzerPanel {
     table: Entity<ResultsTable>,
     _table_subscription: gpui::Subscription,
     log: Entity<LogView>,
+    _log_subscription: gpui::Subscription,
     rows: Vec<ApexLogRow>,
     split: f32,
     list: Option<Task<()>>,
@@ -124,10 +125,16 @@ impl LogAnalyzerPanel {
             table
         });
         let table_subscription = cx.subscribe_in(&table, window, |this, _, event, window, cx| {
-            let ResultsEvent::RowSelected(row) = event;
+            let ResultsEvent::RowSelected(row) = event else {
+                return;
+            };
             this.open_log(*row, window, cx);
         });
         let log = cx.new(|cx| LogView::new(window, cx));
+        let log_subscription = cx.subscribe(&log, |this, _, event, cx| {
+            let LogEvent::OpenId(id) = event;
+            crate::open_org::open_record(&this.org, &this.project, id, cx);
+        });
         Self {
             project,
             org,
@@ -135,6 +142,7 @@ impl LogAnalyzerPanel {
             table,
             _table_subscription: table_subscription,
             log,
+            _log_subscription: log_subscription,
             rows: Vec::new(),
             split: 0.5,
             list: None,

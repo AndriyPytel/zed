@@ -4,7 +4,7 @@ use crate::panel_kit::{
 };
 use crate::query_result::{QueryResult, console_text, is_sosl, parse_result};
 use std::time::Instant;
-use crate::results_table::ResultsTable;
+use crate::results_table::{ResultsEvent, ResultsTable};
 use crate::sf::run_sf;
 use crate::{RunSoqlQuery, ToggleSoqlQuery};
 use anyhow::Result;
@@ -32,6 +32,7 @@ struct SoqlTab {
     error_editor: Entity<Editor>,
     tooling: bool,
     run: Option<Task<()>>,
+    _links: gpui::Subscription,
 }
 
 pub struct SoqlQueryPanel {
@@ -107,7 +108,12 @@ impl SoqlQueryPanel {
             editor.set_placeholder_text("Enter SOQL or SOSL", window, cx);
             editor
         });
-        let results = cx.new(|cx| ResultsTable::new(true, cx));
+        let results = cx.new(|cx| ResultsTable::new(true, cx).with_id_links());
+        let links = cx.subscribe(&results, |this, _, event, cx| {
+            if let ResultsEvent::OpenId(id) = event {
+                crate::open_org::open_record(&this.org, &this.project, id, cx);
+            }
+        });
         self.tabs.push(SoqlTab {
             id,
             title: format!("SOQL Query {id}"),
@@ -118,6 +124,7 @@ impl SoqlQueryPanel {
             error_editor: error_editor(window, cx),
             tooling: false,
             run: None,
+            _links: links,
         });
         self.active = self.tabs.len() - 1;
         cx.notify();

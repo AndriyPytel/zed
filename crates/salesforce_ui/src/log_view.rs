@@ -1,4 +1,5 @@
 use crate::panel_kit::{error_editor, error_pane, set_error_text};
+use crate::record_id::find_ids;
 use crate::log_parser::{LogLine, LogTree, Node, parse};
 use collections::HashSet;
 use editor::{Editor, EditorEvent, HighlightKey, SelectionEffects};
@@ -7,7 +8,7 @@ use gpui::{
     UniformListScrollHandle, Window, hsla, uniform_list,
 };
 use language::language_settings::SoftWrap;
-use multi_buffer::MultiBufferOffset;
+use multi_buffer::{MultiBufferOffset, ToOffset};
 use std::ops::Range;
 use ui::{Checkbox, ListItem, ToggleState, prelude::*};
 
@@ -45,6 +46,10 @@ fn tone_color(tone: Tone, cx: &App) -> Hsla {
     }
 }
 
+pub enum LogEvent {
+    OpenId(String),
+}
+
 pub struct LogView {
     editor: Entity<Editor>,
     error: Option<Entity<Editor>>,
@@ -62,11 +67,14 @@ pub struct LogView {
     match_offsets: Vec<usize>,
     current_match: usize,
     scroll: UniformListScrollHandle,
+    id_ranges: Vec<Range<usize>>,
+    modified_click: bool,
     focus_handle: FocusHandle,
     _subscription: gpui::Subscription,
+    _selection_subscription: gpui::Subscription,
 }
 
-impl EventEmitter<()> for LogView {}
+impl EventEmitter<LogEvent> for LogView {}
 
 impl Focusable for LogView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -99,6 +107,11 @@ impl LogView {
                 this.refresh(window, cx);
             }
         });
+        let selection_subscription = cx.subscribe(&editor, |this, editor, event, cx| {
+            if matches!(event, EditorEvent::SelectionsChanged { .. }) && std::mem::take(&mut this.modified_click) {
+                this.open_id_at_cursor(&editor, cx);
+            }
+        });
         let error_editor = error_editor(window, cx);
         Self {
             editor,
@@ -117,8 +130,11 @@ impl LogView {
             match_offsets: Vec::new(),
             current_match: 0,
             scroll: UniformListScrollHandle::new(),
+            id_ranges: Vec::new(),
+            modified_click: false,
             focus_handle: cx.focus_handle(),
             _subscription: subscription,
+            _selection_subscription: selection_subscription,
         }
     }
 
@@ -139,6 +155,17 @@ impl LogView {
 
     pub fn set_message(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.set_log(message, "", window, cx);
+    }
+
+    fn open_id_at_cursor(&mut self, editor: &Entity<Editor>, cx: &mut Context<Self>) {
+        let (head, text) = editor.update(cx, |editor, cx| {
+            let snapshot = editor.buffer().read(cx).snapshot(cx);
+            let head: MultiBufferOffset = editor.selections.newest_anchor().head().to_offset(&snapshot);
+            (head.0, snapshot.text())
+        });
+        if let Some(range) = self.id_ranges.iter().find(|range| range.start <= head && head <= range.end) {
+            cx.emit(LogEvent::OpenId(text[range.clone()].to_string()));
+        }
     }
 
     fn query(&self, cx: &App) -> String {
@@ -187,7 +214,9 @@ impl LogView {
             }
         }
         self.current_match = 0;
+        self.id_ranges = find_ids(&text);
 
+        let id_ranges = self.id_ranges.clone();
         let highlighting = self.highlighting;
         self.editor.update(cx, |editor, cx| {
             editor.set_text(text, window, cx);
@@ -213,6 +242,26 @@ impl LogView {
                         cx,
                     );
                 }
+            }
+            editor.clear_highlights(HighlightKey::ConsoleAnsiHighlight(TONES.len()), cx);
+            let link_ranges = id_ranges
+                .iter()
+                .map(|range| snapshot.anchor_after(MultiBufferOffset(range.start))..snapshot.anchor_before(MultiBufferOffset(range.end)))
+                .collect::<Vec<_>>();
+            if !link_ranges.is_empty() {
+                editor.highlight_text(
+                    HighlightKey::ConsoleAnsiHighlight(TONES.len()),
+                    link_ranges,
+                    HighlightStyle {
+                        color: Some(cx.theme().colors().text_accent),
+                        underline: Some(gpui::UnderlineStyle {
+                            thickness: px(1.),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    cx,
+                );
             }
         });
         cx.notify();
@@ -391,7 +440,11 @@ impl LogView {
                 if let Some(tone) = tone {
                     text = text.color(Color::Custom(tone_color(tone, cx)));
                 }
+                let id = find_ids(&line.rest).first().map(|range| line.rest[range.clone()].to_string());
                 ListItem::new(("log-node", index))
+                    .when_some(id, |item, id| {
+                        item.on_click(cx.listener(move |_, _, _, cx| cx.emit(LogEvent::OpenId(id.clone()))))
+                    })
                     .indent_level(if filtering { 0 } else { node.depth })
                     .indent_step_size(px(12.))
                     .toggle(toggle)
@@ -407,7 +460,13 @@ impl Render for LogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.mode {
             _ if self.error.is_some() => error_pane(&self.error_editor, cx).into_any_element(),
-            LogMode::Raw => div().size_full().child(self.editor.clone()).into_any_element(),
+            LogMode::Raw => div()
+                .size_full()
+                .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                    this.modified_click = event.modifiers.secondary();
+                }))
+                .child(self.editor.clone())
+                .into_any_element(),
             LogMode::Tree => uniform_list(
                 "log-tree-rows",
                 self.rows.len(),

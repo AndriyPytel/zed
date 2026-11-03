@@ -1,5 +1,6 @@
 use crate::sf::run_sf;
 use anyhow::Result;
+use gpui::{App, AppContext, Entity, EventEmitter, Global};
 use serde_json::Value;
 use std::path::Path;
 
@@ -16,6 +17,27 @@ impl Org {
             None => format!("DX {}", self.username),
         }
     }
+}
+
+pub enum OrgBroadcast {
+    DefaultChanged(String),
+}
+
+pub struct OrgBroadcaster;
+
+impl EventEmitter<OrgBroadcast> for OrgBroadcaster {}
+
+struct GlobalBroadcaster(Entity<OrgBroadcaster>);
+
+impl Global for GlobalBroadcaster {}
+
+pub fn org_broadcast(cx: &mut App) -> Entity<OrgBroadcaster> {
+    if let Some(global) = cx.try_global::<GlobalBroadcaster>() {
+        return global.0.clone();
+    }
+    let entity = cx.new(|_| OrgBroadcaster);
+    cx.set_global(GlobalBroadcaster(entity.clone()));
+    entity
 }
 
 pub struct OrgList {

@@ -1245,7 +1245,13 @@ impl ProjectPanel {
                                     .when(!is_dir, |menu| {
                                         menu.action(
                                             "Compare with Server",
-                                            Box::new(zed_actions::salesforce::ComparePath { path }),
+                                            Box::new(zed_actions::salesforce::ComparePath {
+                                                path: path.clone(),
+                                            }),
+                                        )
+                                        .action(
+                                            "Open in Org",
+                                            Box::new(zed_actions::salesforce::OpenInOrg { path }),
                                         )
                                     })
                             })

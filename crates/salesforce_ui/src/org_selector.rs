@@ -1,4 +1,4 @@
-use crate::org::{Org, load_orgs};
+use crate::org::{Org, OrgBroadcast, load_orgs, org_broadcast};
 use crate::panel_kit::working_directory;
 use gpui::{Context, Entity, EventEmitter, IntoElement, Render, Window};
 use project::Project;
@@ -16,6 +16,7 @@ pub struct OrgSelector {
     orgs: Vec<Org>,
     selected: Option<usize>,
     menu: Entity<ContextMenu>,
+    _default_subscription: gpui::Subscription,
 }
 
 impl EventEmitter<OrgSelectorEvent> for OrgSelector {}
@@ -28,12 +29,22 @@ impl OrgSelector {
         cx: &mut Context<Self>,
     ) -> Self {
         let menu = ContextMenu::build(window, cx, |menu, _, _| menu);
+        let broadcaster = org_broadcast(cx);
+        let default_subscription = cx.subscribe_in(&broadcaster, window, |this, _, event, window, cx| {
+            let OrgBroadcast::DefaultChanged(username) = event;
+            if let Some(index) = this.orgs.iter().position(|org| &org.username == username) {
+                this.selected = Some(index);
+                this.rebuild_menu(window, cx);
+                cx.emit(OrgSelectorEvent::Changed);
+            }
+        });
         let mut this = Self {
             id,
             project,
             orgs: Vec::new(),
             selected: None,
             menu,
+            _default_subscription: default_subscription,
         };
         this.reload(window, cx);
         this
