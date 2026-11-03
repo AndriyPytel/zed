@@ -1242,6 +1242,12 @@ impl ProjectPanel {
                                             path: path.clone(),
                                         }),
                                     )
+                                    .action(
+                                        "Delete from Server…",
+                                        Box::new(zed_actions::salesforce::DeletePath {
+                                            path: path.clone(),
+                                        }),
+                                    )
                                     .when(!is_dir, |menu| {
                                         menu.action(
                                             "Compare with Server",

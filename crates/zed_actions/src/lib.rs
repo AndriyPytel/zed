@@ -1018,6 +1018,13 @@ pub mod salesforce {
         pub path: String,
     }
 
+    /// Deletes the components of a file or folder from the default org after confirmation.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct DeletePath {
+        pub path: String,
+    }
+
     /// Opens a component in the default org's browser UI.
     #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
     #[action(namespace = salesforce, no_json)]

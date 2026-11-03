@@ -20,6 +20,7 @@ pub enum Job {
     RetrieveForMerge { keys: Vec<Key>, username: String, source_root: String },
     Push { username: Option<String> },
     Pull { username: Option<String> },
+    Delete { keys: Vec<Key>, username: String, check_only: bool },
 }
 
 pub struct JobOutput {
@@ -67,6 +68,18 @@ pub fn retrieve_args(keys: &[Key], username: &str, output_dir: Option<&Path>) ->
     args.extend(metadata_args(keys));
     if let Some(dir) = output_dir {
         args.extend(["--output-dir".to_string(), dir.to_string_lossy().into_owned()]);
+    }
+    args.extend(org_args(Some(username)));
+    args
+}
+
+pub fn delete_args(keys: &[Key], username: &str, check_only: bool) -> Vec<String> {
+    let mut args: Vec<String> = ["project", "delete", "source", "--wait", "30", "--no-prompt"]
+        .map(str::to_string)
+        .to_vec();
+    args.extend(metadata_args(keys));
+    if check_only {
+        args.push("--check-only".to_string());
     }
     args.extend(org_args(Some(username)));
     args
@@ -284,6 +297,17 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                 Err(error) => failed(&title, error),
             }
         }
+        Job::Delete { keys, username, check_only } => {
+            let title = format!(
+                "{} {} components on {username}",
+                if check_only { "Validating deletion of" } else { "Deleting" },
+                keys.len()
+            );
+            match run(delete_args(&keys, &username, check_only)).await {
+                Ok(envelope) => JobOutput { text: render_result(&title, &envelope).1, diffs: Vec::new() },
+                Err(error) => failed(&title, error),
+            }
+        }
         Job::Push { username } => {
             let title = "Pushing metadata with source tracking";
             match run(tracking_args("deploy", username.as_deref())).await {
@@ -371,6 +395,15 @@ mod tests {
             args.join(" "),
             "project deploy start --wait 30 --metadata ApexClass:A --metadata Layout:Account-My Layout --ignore-errors --dry-run --test-level RunLocalTests --target-org me@x.com"
         );
+    }
+
+    #[test]
+    fn delete_arguments() {
+        assert_eq!(
+            delete_args(&keys()[..1], "me@x.com", false).join(" "),
+            "project delete source --wait 30 --no-prompt --metadata ApexClass:A --target-org me@x.com"
+        );
+        assert!(delete_args(&keys()[..1], "me@x.com", true).contains(&"--check-only".to_string()));
     }
 
     #[test]

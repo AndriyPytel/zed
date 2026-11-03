@@ -31,7 +31,9 @@ impl OrgSelector {
         let menu = ContextMenu::build(window, cx, |menu, _, _| menu);
         let broadcaster = org_broadcast(cx);
         let default_subscription = cx.subscribe_in(&broadcaster, window, |this, _, event, window, cx| {
-            let OrgBroadcast::DefaultChanged(username) = event;
+            let OrgBroadcast::DefaultChanged(username) = event else {
+                return;
+            };
             if let Some(index) = this.orgs.iter().position(|org| &org.username == username) {
                 this.selected = Some(index);
                 this.rebuild_menu(window, cx);

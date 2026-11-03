@@ -191,6 +191,18 @@ impl Tree {
         }
     }
 
+    pub fn reveal_checked(&self, filters: &mut Filters) {
+        for node in self.nodes.iter().filter(|node| node.checked) {
+            if let NodeKind::Component { status, .. } = &node.kind {
+                match status {
+                    Status::LocalOnly => filters.local_only = true,
+                    Status::Both => filters.both = true,
+                    Status::ServerOnly => filters.server_only = true,
+                }
+            }
+        }
+    }
+
     pub fn toggle_expanded(&mut self, index: usize) {
         self.nodes[index].expanded = !self.nodes[index].expanded;
     }
@@ -241,6 +253,16 @@ mod tests {
         let joined = classify(&[key("T", "a"), key("T", "b")], &[key("T", "b"), key("T", "c")]);
         let statuses: Vec<Status> = joined.iter().map(|(_, status)| *status).collect();
         assert_eq!(statuses, [Status::LocalOnly, Status::Both, Status::ServerOnly]);
+    }
+
+    #[test]
+    fn checked_local_only_components_turn_their_filter_on() {
+        let mut tree = sample();
+        tree.check_where(|key, _| key.1 == "A");
+        let mut filters = Filters { local_only: false, both: true, server_only: true };
+        tree.reveal_checked(&mut filters);
+        assert!(filters.local_only);
+        assert_eq!(tree.selected(&filters), [key("ApexClass", "A")]);
     }
 
     #[test]

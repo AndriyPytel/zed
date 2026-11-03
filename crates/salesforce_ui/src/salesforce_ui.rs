@@ -104,6 +104,9 @@ fn register_transfer_actions(workspace: &mut Workspace) {
     workspace.register_action(|workspace, action: &zed_actions::salesforce::ComparePath, window, cx| {
         scope_modal::compare_with_server(workspace, PathBuf::from(&action.path), window, cx);
     });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::DeletePath, window, cx| {
+        scope_modal::delete_from_server(workspace, PathBuf::from(&action.path), window, cx);
+    });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::OpenInOrg, window, cx| {
         let root = panel_kit::working_directory(workspace.project(), cx);
         let task = open_org::open_file_in_org(PathBuf::from(&action.path), root, cx);

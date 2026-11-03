@@ -2,6 +2,7 @@ use crate::inventory::{
     Cache, load_cache, local_components, modified_components, now_secs, package_dirs, save_cache,
     server_components, state_dir, age_label, components_for_paths,
 };
+use crate::org::load_orgs;
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::scope::{Check, Filters, Key, NodeKind, Status, Tree, classify};
 use crate::panel_kit::working_directory;
@@ -10,7 +11,7 @@ use collections::HashSet;
 use editor::Editor;
 use git_ui_core::file_diff_view::FileDiffView;
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+    App, Context, DismissEvent, PromptLevel, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
     SharedString, UniformListScrollHandle, WeakEntity, Window, px, uniform_list,
 };
 use std::ops::Range;
@@ -100,8 +101,9 @@ pub fn start_job(
         .detach();
 }
 
+struct CompareToast;
+
 pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
-    struct CompareToast;
     let root = working_directory(workspace.project(), cx);
     let weak = cx.entity().downgrade();
     cx.spawn_in(window, async move |_, cx| {
@@ -122,6 +124,61 @@ pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mu
             workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), message), cx);
         })
         .log_err();
+    })
+    .detach();
+}
+
+pub fn delete_from_server(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    let root = working_directory(workspace.project(), cx);
+    let weak = cx.entity().downgrade();
+    cx.spawn_in(window, async move |_, cx| {
+        let lookup = {
+            let root = root.clone();
+            cx.background_spawn(async move {
+                let keys = components_for_paths(&root, &[path]).await?;
+                let orgs = load_orgs(&root).await?;
+                let org = orgs
+                    .default
+                    .and_then(|index| orgs.orgs.get(index).cloned())
+                    .ok_or_else(|| anyhow::anyhow!("No default org"))?;
+                anyhow::Ok((keys, org.username))
+            })
+            .await
+        };
+        let (keys, username) = match lookup {
+            Ok((keys, username)) if !keys.is_empty() => (keys, username),
+            other => {
+                let message = other.err().map(|error| error.to_string()).unwrap_or_else(|| "Not a Salesforce component".into());
+                weak.update(cx, |workspace, cx| {
+                    workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), message), cx)
+                })
+                .log_err();
+                return;
+            }
+        };
+        let listing = keys.iter().take(20).map(|(kind, name)| format!("{kind}: {name}")).collect::<Vec<_>>().join("\n");
+        let more = keys.len().saturating_sub(20);
+        let detail = if more > 0 { format!("{listing}\n… and {more} more") } else { listing };
+        let answer = weak
+            .update_in(cx, |_, window, cx| {
+                window.prompt(
+                    PromptLevel::Warning,
+                    &format!("Delete {} components from {username}?", keys.len()),
+                    Some(&detail),
+                    &["Delete", "Cancel"],
+                    cx,
+                )
+            })
+            .log_err();
+        if let Some(answer) = answer
+            && answer.await.log_err() == Some(0)
+        {
+            weak.update_in(cx, |_, window, cx| {
+                let job = Job::Delete { keys, username, check_only: false };
+                start_job(cx.entity().downgrade(), root, "Salesforce: Delete", job, window, cx);
+            })
+            .log_err();
+        }
     })
     .detach();
 }
@@ -367,6 +424,7 @@ impl ScopeModal {
                     node.expanded = true;
                 }
             }
+            self.tree.reveal_checked(&mut self.filters);
             self.contents = Contents::Custom;
         }
         self.apply_contents();

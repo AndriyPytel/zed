@@ -8,9 +8,14 @@ use gpui::{
 };
 use std::ops::Range;
 use ui::{
-    Button, ButtonStyle, ColumnWidthConfig, ListItem, RedistributableColumnsState, Table,
+    Button, ButtonStyle, ColumnWidthConfig, ListItem, RedistributableColumnsState,
+    ResizableColumnsState, Table,
     TableInteractionState, TableResizeBehavior, prelude::*,
 };
+
+const MAX_FITTED_COLUMNS: usize = 6;
+const WIDE_COLUMN_PX: f32 = 160.;
+const MIN_COLUMN_REMS: f32 = 5.;
 
 pub enum ResultsEvent {
     RowSelected(usize),
@@ -34,6 +39,7 @@ pub struct ResultsTable {
     link_ids: bool,
     selected: Option<(usize, usize)>,
     widths: Entity<RedistributableColumnsState>,
+    wide_widths: Option<Entity<ResizableColumnsState>>,
     interaction: Entity<TableInteractionState>,
     tree_scroll: gpui::UniformListScrollHandle,
     focus_handle: FocusHandle,
@@ -71,6 +77,7 @@ impl ResultsTable {
             link_ids: false,
             selected: None,
             widths: column_widths(0, cx),
+            wide_widths: None,
             interaction: cx.new(|cx| TableInteractionState::new(cx)),
             tree_scroll: gpui::UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
@@ -88,6 +95,16 @@ impl ResultsTable {
 
     pub fn set_result(&mut self, result: QueryResult, cx: &mut Context<Self>) {
         self.widths = column_widths(result.columns.len(), cx);
+        let count = result.columns.len();
+        self.wide_widths = (count > MAX_FITTED_COLUMNS).then(|| {
+            cx.new(|_| {
+                ResizableColumnsState::new(
+                    count,
+                    vec![px(WIDE_COLUMN_PX); count],
+                    vec![TableResizeBehavior::MinSize(MIN_COLUMN_REMS); count],
+                )
+            })
+        });
         self.columns = result.columns;
         self.rows = result.rows;
         self.collapsed = result
@@ -145,7 +162,10 @@ impl ResultsTable {
         Table::new(columns)
             .interactable(&self.interaction)
             .striped()
-            .width_config(ColumnWidthConfig::redistributable(self.widths.clone()))
+            .width_config(match &self.wide_widths {
+                Some(widths) => ColumnWidthConfig::Resizable(widths.clone()),
+                None => ColumnWidthConfig::redistributable(self.widths.clone()),
+            })
             .header(self.columns.clone())
             .uniform_list(
                 "results-rows",

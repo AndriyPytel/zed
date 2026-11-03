@@ -1,4 +1,5 @@
 use crate::apex_soap::{CATEGORIES, LEVELS, execute_anonymous};
+use crate::org::{OrgBroadcast, org_broadcast};
 use crate::log_view::{LogEvent, LogView};
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::panel_kit::{splitter, tab_strip, working_directory};
@@ -279,6 +280,7 @@ impl AnonymousApexPanel {
                 if let Some(tab) = this.tab_mut(id) {
                     tab.run = None;
                 }
+                org_broadcast(cx).update(cx, |_, cx| cx.emit(OrgBroadcast::LogsChanged(org.username.clone())));
                 cx.notify();
             })
             .log_err();

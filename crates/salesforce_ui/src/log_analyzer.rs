@@ -2,6 +2,7 @@ use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::panel_kit::{splitter, working_directory};
 use crate::query_result::QueryResult;
 use crate::results_table::{ResultsEvent, ResultsTable};
+use crate::org::{OrgBroadcast, org_broadcast};
 use crate::log_view::{LogEvent, LogView};
 use crate::sf::run_sf;
 use crate::ToggleLogAnalyzer;
@@ -84,6 +85,7 @@ pub struct LogAnalyzerPanel {
     _table_subscription: gpui::Subscription,
     log: Entity<LogView>,
     _log_subscription: gpui::Subscription,
+    _logs_subscription: gpui::Subscription,
     rows: Vec<ApexLogRow>,
     split: f32,
     list: Option<Task<()>>,
@@ -109,7 +111,16 @@ impl LogAnalyzerPanel {
                 OrgSelectorEvent::LoadFailed(message) => {
                     this.log.update(cx, |log, cx| log.set_error(message, window, cx))
                 }
-                OrgSelectorEvent::Changed => this.refresh(window, cx),
+                OrgSelectorEvent::Changed => this.refresh(false, window, cx),
+            }
+        });
+        let broadcaster = org_broadcast(cx);
+        let logs_subscription = cx.subscribe_in(&broadcaster, window, |this, _, event, window, cx| {
+            let OrgBroadcast::LogsChanged(username) = event else {
+                return;
+            };
+            if this.org.read(cx).selected().is_some_and(|org| &org.username == username) {
+                this.refresh(true, window, cx);
             }
         });
         let table = cx.new(|cx| {
@@ -143,6 +154,7 @@ impl LogAnalyzerPanel {
             _table_subscription: table_subscription,
             log,
             _log_subscription: log_subscription,
+            _logs_subscription: logs_subscription,
             rows: Vec::new(),
             split: 0.5,
             list: None,
@@ -151,12 +163,14 @@ impl LogAnalyzerPanel {
         }
     }
 
-    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn refresh(&mut self, quiet: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(org) = self.org.read(cx).selected().cloned() else {
             return;
         };
         let cwd = working_directory(&self.project, cx);
-        self.log.update(cx, |log, cx| log.set_message("Loading logs…", window, cx));
+        if !quiet {
+            self.log.update(cx, |log, cx| log.set_message("Loading logs…", window, cx));
+        }
         self.list = Some(cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
@@ -187,9 +201,11 @@ impl LogAnalyzerPanel {
                             nodes: Vec::new(),
                         };
                         this.table.update(cx, |table, cx| table.set_result(result, cx));
-                        this.log.update(cx, |log, cx| {
-                            log.set_message(&format!("{count} logs"), window, cx)
-                        });
+                        if !quiet {
+                            this.log.update(cx, |log, cx| {
+                                log.set_message(&format!("{count} logs"), window, cx)
+                            });
+                        }
                     }
                     Err(error) => this
                         .log
@@ -258,7 +274,7 @@ impl Render for LogAnalyzerPanel {
                     .icon_size(IconSize::Small)
                     .disabled(!can_refresh)
                     .tooltip(Tooltip::text("Refresh"))
-                    .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.refresh(false, window, cx))),
             );
         h_flex()
             .size_full()

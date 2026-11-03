@@ -21,6 +21,7 @@ impl Org {
 
 pub enum OrgBroadcast {
     DefaultChanged(String),
+    LogsChanged(String),
 }
 
 pub struct OrgBroadcaster;

@@ -26,3 +26,9 @@
 - Project panel: `salesforce::OpenInOrg`, uses the default org, errors as toast ("Cannot open <Type> in org").
 - Status bar: icon `Server` (no cloud icon in `icons`, crate not in scope). Entries: Open <org> in Browser, toggle per org (click = `sf config set target-org <alias|username>` in the project root), Open in Browser submenu (per org; ContextMenu has no end slot together with a check), Refresh. Default change goes through a global event; every OrgSelector switches. Loaded lazily on first render in an sfdx project.
 - Not launched. 40+ unit tests pass; full build: ~/.local/state/zed-fork/sflinks.log.
+
+## Items 7-10
+- 7 Delete from Server…: `salesforce::DeletePath`, confirm prompt lists up to 20 components, then `sf project delete source --wait 30 --no-prompt --metadata … --target-org <default>`. Note: the CLI also removes the local files. Args unit-tested; `--check-only` run once on FSL_Playground (ApexClass:ZedHello, reported "not found", nothing deleted). Real delete never run.
+- 8 Retrieve from a folder: preselected components turn their status filter on (`Tree::reveal_checked`, unit-tested), so Local Only items are visible and checked.
+- 9 `OrgBroadcast::LogsChanged(username)` after an Anonymous Apex run; Log Analyzer on the same org refreshes its list quietly (the open log view is not replaced).
+- 10 Checks (code + tests only): deploy/retrieve/push/pull/delete args are covered by unit tests and match the CLI (Deploy Modified/All use the same `deploy_args`); `cmd-c`/`ctrl-c` -> `salesforce::CopyCell` is bound in context `SalesforceResults` in both default keymaps and the table root sets that key context. Fixed: with more than 6 columns the old fractional widths made columns unreadable; now resizable 160 px columns (min 5 rem) with horizontal scroll. Not seen on screen.
