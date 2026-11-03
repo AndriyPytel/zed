@@ -28,9 +28,10 @@ async def main():
                 else:
                     send({'jsonrpc':'2.0','id':m['id'],'error':{'code':-32601,'message':'unsupported'}})
     rt=asyncio.create_task(reader())
-    r=await req('initialize',{'protocolVersion':1,'clientCapabilities':CAPS,'clientInfo':{'name':'probe','version':'0'}})
-    sr=await req('session/new',{'cwd':os.getcwd(),'mcpServers':[]})
+    r=await req('initialize',{'protocolVersion':1,'clientCapabilities':CAPS,'clientInfo':json.loads(os.environ.get('CI','{"name":"probe","version":"0"}')),**json.loads(os.environ.get('EXTRA','{}'))})
+    sr=await req('session/new',{'cwd':os.getcwd(),'mcpServers':[],'_meta':json.loads(os.environ.get('EXTRA','{}')).get('_meta')})
     sid=sr['result']['sessionId']
+    print(json.dumps(r['result'].get('_meta')), json.dumps({k:v for k,v in sr['result'].items() if k!='configOptions'})[:600])
     prompt=sys.argv[3]
     pr=req('session/prompt',{'sessionId':sid,'prompt':[{'type':'text','text':prompt}]})
     try: await asyncio.wait_for(pr, 240)

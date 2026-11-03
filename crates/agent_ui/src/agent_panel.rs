@@ -3942,6 +3942,26 @@ impl AgentPanel {
         }
     }
 
+    pub fn open_subagent_in_center(
+        &mut self,
+        thread_id: ThreadId,
+        subagent_session_id: acp_v2::SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_thread_in_center_by_id(thread_id, window, cx);
+        let conversation_view = self.hosted_threads.get(&thread_id).cloned().or_else(|| {
+            self.active_conversation_view()
+                .filter(|view| view.read(cx).thread_id == thread_id)
+                .cloned()
+        });
+        if let Some(conversation_view) = conversation_view {
+            conversation_view.update(cx, |view, cx| {
+                view.navigate_to_thread(subagent_session_id, window, cx);
+            });
+        }
+    }
+
     pub(crate) fn release_hosted_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         if let Some(conversation_view) = self.hosted_threads.remove(&thread_id) {
             self.insert_retained_thread(thread_id, conversation_view, cx);

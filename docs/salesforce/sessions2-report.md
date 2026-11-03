@@ -10,22 +10,30 @@
 - [x] 4. Subagents: parsing, tree, collapse, click -> transcript (see below)
 - [ ] Full build, commit
 
-## Prime Agent protocol (probed by driving `prime-agent --mode acp`, fixtures in `crates/acp_thread/fixtures/`)
-- Binary has no source; capability probing was black-box. Tried `clientCapabilities` / `_meta` / `session/new _meta` with `subagents`, `nativeSubagentSessions`, `jetbrains.air.*`, `ai.primeintellect.prime-agent.*`, clientInfo "JetBrains Air": **none changed anything**. The binary contains the strings `nativeSubagentSessions`, `subagentSessionId`, `subagent_state_update`, `session_info_update ... capabilities`, `Subagent sessions take no prompts`, but the gating key was not found. Zed therefore advertises nothing new.
-- Without any capability Prime Agent already sends, in `session_info_update._meta["ai.primeintellect.prime-agent"].subagents`:
-  `[{"id":"sub-xxxx","sessionName":"...","status":"running"|"done","model":"anthropic/claude-haiku-4-5"}]`, on spawn and on status change. No ACP session id, no parent id (parent = the session the update arrives on).
-- `session/load` of the child's session file stem fails ("No session found"): children are not loadable through ACP. `session/list` is not implemented.
-- Child transcript is on disk: `~/.prime/agent/session-artifacts/<parentSessionId>/<id>/rlm-subagent.json` -> `sessionFile` (jsonl).
+## Prime Agent protocol (probed by driving `prime-agent --mode acp`; fixtures + driver in `crates/acp_thread/fixtures/`)
+- Gate found: `clientCapabilities._meta.jetbrains.air.capabilities = ["subagents", "nativeSubagentSessions"]` (the top-level `capabilities` / `_meta.capabilities` / flat keys / clientInfo name do nothing).
+- With it the agent sends, on the parent connection, `session/update` kinds:
+  - `subagent_spawned {sessionId: parent, subagentSessionId: "sub-xxxx", name, task, capabilities: {}}`
+  - `subagent_state_update {subagentSessionId, state: "completed"}`
+  - ordinary updates (`agent_thought_chunk`, `tool_call`, `agent_message_chunk`, `usage_update`) with `sessionId = "sub-xxxx"` (the child streams live).
+- Regardless of the gate, `session_info_update._meta["ai.primeintellect.prime-agent"].subagents` carries `[{id, sessionName, status, model}]`; `id` equals `subagentSessionId`, so it supplies the status dot.
+- `session/load` of a child id fails ("No session found"); `session/list` is not implemented; children take no prompts. So a child exists only as a live stream, not a loadable session.
 
 ## Implementation
-- `acp_thread`: `RlmSubagent{id,name,status,model}`, `rlm_subagents_from_meta`, `AcpThread::rlm_subagents()`, event `SubagentsUpdated` (handled in agent_ui).
-- sidebar: `ListEntry::Subagent` — a "N subagents" disclosure row under a parent thread that has children (collapsible, state in `collapsed_subagent_parents`), then indented child rows with a status dot (accent running / green done / red failed).
-- Click on child: reads `rlm-subagent.json`, opens the `sessionFile` jsonl in an editor tab (read-only reading of raw JSONL; no rendered conversation).
+- `agent_servers` (v1 client): advertises the capability above; a raw `UntypedMessage` handler, placed before the typed one (unknown update kinds would not parse), turns `subagent_spawned` into a child `AcpThread` (title = name, `parent_session_id` = parent), registers it in the connection's session map so the child's updates are applied, and calls `parent.register_subagent`. `subagent_state_update` is consumed and ignored.
+- `acp_thread`: `RlmSubagent` + `rlm_subagents_from_meta` (status/model from the `_meta` list), `AcpThreadEvent::SubagentsUpdated`.
+- `agent_ui`: `AgentPanel::open_subagent_in_center` opens the parent's tab and `ConversationView::navigate_to_thread(child)` (existing Zed subagent view machinery shows the child thread with its live entries).
+- sidebar: `ListEntry::Subagent` — collapsible "N subagents" row under a parent thread, then indented children with status dot (accent running / green done / red failed). Click on a child: parent tab + child conversation.
+- Empty drafts hidden; archived-open fixes as above.
 
 ## Gaps
-- Children shown only while the parent thread is loaded in the panel (list lives on the live `AcpThread`; not persisted, not restored after restart).
-- Child transcript is raw JSONL, not a conversation view (protocol offers no way to load it).
-- True capability gating (Air's `nativeSubagentSessions`) not found.
+- Children appear only while the parent thread is loaded (not restored after restart; ACP cannot load them).
+- Child view is read-only in practice (the agent rejects prompts to children); Zed's input box is still drawn.
+- Raw JSONL / markdown fallback (B) not built: A gave a live session id. If the agent is run without the gate, no children are created.
+- v2 client path (ProtocolVersion::V2) does not advertise the capability or handle the raw events; Prime Agent uses the v1 path.
+- Not verified visually or against a live app; unit test not compiled.
 
 ## Build
-`cargo build -p zed --features gpui_platform/runtime_shaders` green. Tests not compiled (metal toolchain); added one fixture test in acp_thread.
+See below.
+
+`cargo build -p zed --features gpui_platform/runtime_shaders` green.

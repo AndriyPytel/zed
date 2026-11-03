@@ -45,7 +45,6 @@ use project::{
 };
 use recent_projects::sidebar_recent_projects::SidebarRecentProjects;
 use remote::{RemoteConnectionOptions, same_remote_connection_identity};
-use anyhow::Context as _;
 use ui::utils::platform_title_bar_height;
 use ui::{Disclosure, Indicator, ListItem};
 
@@ -3773,39 +3772,17 @@ impl Sidebar {
                 self.update_entries(cx);
             }
             SubagentRow::Child(subagent) => {
-                let Some(workspace) = self
-                    .multi_workspace
-                    .upgrade()
-                    .map(|w| w.read(cx).workspace().clone())
+                let Some(panel) = self
+                    .active_workspace(cx)
+                    .and_then(|workspace| workspace.read(cx).panel::<AgentPanel>(cx))
                 else {
                     return;
                 };
-                let descriptor = util::paths::home_dir()
-                    .join(".prime/agent/session-artifacts")
-                    .join(entry.parent_session_id.0.as_ref())
-                    .join(subagent.id.as_ref())
-                    .join("rlm-subagent.json");
-                let fs = <dyn fs::Fs>::global(cx);
-                cx.spawn_in(window, async move |_, cx| {
-                    let descriptor = fs.load(&descriptor).await?;
-                    let session_file = serde_json::from_str::<serde_json::Value>(&descriptor)?
-                        .get("sessionFile")
-                        .and_then(|v| v.as_str())
-                        .map(std::path::PathBuf::from)
-                        .context("subagent descriptor has no sessionFile")?;
-                    workspace
-                        .update_in(cx, |workspace, window, cx| {
-                            workspace.open_abs_path(
-                                session_file,
-                                workspace::OpenOptions::default(),
-                                window,
-                                cx,
-                            )
-                        })?
-                        .await?;
-                    anyhow::Ok(())
-                })
-                .detach_and_log_err(cx);
+                let thread_id = entry.parent_thread_id;
+                let child = acp::SessionId::new(subagent.id.to_string());
+                panel.update(cx, |panel, cx| {
+                    panel.open_subagent_in_center(thread_id, child, window, cx);
+                });
             }
         }
     }

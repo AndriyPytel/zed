@@ -17,7 +17,8 @@ use agent_client_protocol::schema::{
     v2 as acp_v2,
 };
 use agent_client_protocol::{
-    Agent, Builder, Client, ConnectionTo, HandleDispatchFrom, Lines, Responder, V2Builder,
+    Agent, Builder, Client, ConnectionTo, HandleDispatchFrom, Handled, Lines, Responder,
+    UntypedMessage, V2Builder,
 };
 use anyhow::anyhow;
 use async_channel;
@@ -434,6 +435,22 @@ fn client_builder(
         )
         // --- Notification handlers (agent→client) ---
         .on_receive_notification(
+            {
+                let dispatch_sender = dispatch_sender.clone();
+                async move |message: UntypedMessage, connection: ConnectionTo<Agent>| {
+                    let Some(event) = SubagentEvent::from_message(&message) else {
+                        return Ok(Handled::No {
+                            message: (message, connection),
+                            retry: false,
+                        });
+                    };
+                    enqueue_notification(&dispatch_sender, event, handle_subagent_event);
+                    Ok(Handled::Yes)
+                }
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_notification(
             on_notification!(handle_session_notification),
             agent_client_protocol::on_receive_notification!(),
         )
@@ -452,6 +469,11 @@ fn client_capabilities_for_agent(agent_id: &AgentId) -> acp::ClientCapabilities 
     if agent_id.as_ref() == CURSOR_ID {
         meta.insert(PARAMETERIZED_MODEL_PICKER_META_KEY.into(), true.into());
     }
+
+    meta.insert(
+        "jetbrains".into(),
+        serde_json::json!({"air": {"capabilities": ["subagents", "nativeSubagentSessions"]}}),
+    );
 
     let session_capabilities = acp::ClientSessionCapabilities::new()
         .config_options(
@@ -9554,6 +9576,94 @@ fn handle_read_text_file(
         respond_result(responder, result.map(acp::ReadTextFileResponse::new));
     })
     .detach();
+}
+
+/// A child session announced by an agent that was told the client supports native subagent
+/// sessions; the child's own updates then arrive under `child` on the parent's connection.
+struct SubagentEvent {
+    parent: acp_v2::SessionId,
+    child: acp_v2::SessionId,
+    name: Option<SharedString>,
+}
+
+impl SubagentEvent {
+    fn from_message(message: &UntypedMessage) -> Option<Self> {
+        if message.method() != "session/update" {
+            return None;
+        }
+        let params = message.params();
+        let update = params.get("update")?;
+        let kind = update.get("sessionUpdate")?.as_str()?;
+        if !matches!(kind, "subagent_spawned" | "subagent_state_update") {
+            return None;
+        }
+        let text = |value: &serde_json::Value, key: &str| {
+            value.get(key)?.as_str().map(ToString::to_string)
+        };
+        Some(Self {
+            parent: acp_v2::SessionId::new(text(params, "sessionId")?),
+            child: acp_v2::SessionId::new(text(update, "subagentSessionId")?),
+            name: (kind == "subagent_spawned")
+                .then(|| text(update, "name").map(SharedString::from))
+                .flatten(),
+        })
+    }
+}
+
+fn handle_subagent_event(event: SubagentEvent, cx: &mut AsyncApp, ctx: &ClientContext) {
+    let Some(name) = event.name else {
+        return;
+    };
+    if ctx.sessions.borrow().contains_key(&event.child) {
+        return;
+    }
+    let Ok(parent) = session_thread(ctx, &event.parent) else {
+        return;
+    };
+    let Some(parent) = parent.upgrade() else {
+        return;
+    };
+    let sessions = ctx.sessions.clone();
+    let child_id = event.child;
+    cx.update(|cx| {
+        let child = parent.update(cx, |parent, cx| {
+            let project = parent.project().clone();
+            let action_log = cx.new(|_| ActionLog::new(project.clone()));
+            let child = cx.new(|cx| {
+                AcpThread::new(
+                    Some(parent.session_id().clone()),
+                    Some(name),
+                    parent.work_dirs().cloned(),
+                    parent.connection().clone(),
+                    project,
+                    action_log,
+                    child_id.clone(),
+                    watch::Receiver::constant(parent.prompt_capabilities().clone()),
+                    cx,
+                )
+            });
+            parent.register_subagent(child.clone(), cx);
+            child
+        });
+        let release_subscription = cx.observe_release(&child, {
+            let sessions = sessions.clone();
+            let child_id = child_id.clone();
+            move |_, _| {
+                sessions.borrow_mut().remove(&child_id);
+            }
+        });
+        sessions.borrow_mut().insert(
+            child_id,
+            AcpSession {
+                thread: child.downgrade(),
+                suppress_abort_err: false,
+                session_modes: None,
+                config_options: None,
+                default_config_task: None,
+                _release_subscription: release_subscription,
+            },
+        );
+    });
 }
 
 fn handle_session_notification(

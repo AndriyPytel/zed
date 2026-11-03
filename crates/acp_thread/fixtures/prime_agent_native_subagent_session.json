@@ -1,0 +1,1991 @@
+[
+ {
+  "dir": ">",
+  "msg": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": 1,
+    "clientCapabilities": {
+     "_meta": {
+      "jetbrains": {
+       "air": {
+        "capabilities": [
+         "subagents",
+         "nativeSubagentSessions"
+        ]
+       }
+      }
+     }
+    },
+    "clientInfo": {
+     "name": "JetBrains Air",
+     "version": "1"
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "result": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+     "loadSession": true,
+     "promptCapabilities": {
+      "image": true,
+      "embeddedContext": true
+     },
+     "mcpCapabilities": {
+      "http": true
+     },
+     "sessionCapabilities": {
+      "close": {},
+      "resume": {},
+      "fork": {}
+     }
+    },
+    "agentInfo": {
+     "name": "prime-agent",
+     "title": "Prime Agent",
+     "version": "0.10.2-apytel.1-continuous.59521cae88162780f66c0779c3c97fbafd3cdbcc"
+    },
+    "_meta": {
+     "ai.primeintellect.prime-agent": {},
+     "jetbrains": {
+      "air": {
+       "version": 1,
+       "capabilities": [
+        "nativeSubagentSessions"
+       ]
+      }
+     },
+     "steering": {
+      "supported": true
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": ">",
+  "msg": {
+   "jsonrpc": "2.0",
+   "id": 2,
+   "method": "session/new",
+   "params": {
+    "cwd": "/private/tmp/pa",
+    "mcpServers": [],
+    "_meta": null
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "id": 2,
+   "result": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "configOptions": [
+     {
+      "id": "model",
+      "name": "Model",
+      "type": "select",
+      "category": "model",
+      "currentValue": "[\"anthropic\",\"claude-opus-5-5\"]",
+      "options": [
+       {
+        "value": "[\"anthropic\",\"claude-fable-5\"]",
+        "name": "Claude Fable 5 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-fable-5-1\"]",
+        "name": "Claude Fable 5.1 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-haiku-4-5\"]",
+        "name": "Claude Haiku 4.5 (latest) (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-haiku-4-5-20251001\"]",
+        "name": "Claude Haiku 4.5 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-opus-4-5\"]",
+        "name": "Claude Opus 4.5 (latest) (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-opus-4-5-20251101\"]",
+        "name": "Claude Opus 4.5 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-opus-4-6\"]",
+        "name": "Claude Opus 4.6 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-opus-4-7\"]",
+        "name": "Claude Opus 4.7 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-opus-4-8\"]",
+        "name": "Claude Opus 4.8 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-opus-5\"]",
+        "name": "Claude Opus 5 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-opus-5-5\"]",
+        "name": "Claude Opus 5.5 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-sonnet-4-5\"]",
+        "name": "Claude Sonnet 4.5 (latest) (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-sonnet-4-5-20250929\"]",
+        "name": "Claude Sonnet 4.5 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-sonnet-4-6\"]",
+        "name": "Claude Sonnet 4.6 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-sonnet-5\"]",
+        "name": "Claude Sonnet 5 (anthropic)"
+       },
+       {
+        "value": "[\"anthropic\",\"claude-sonnet-5-5\"]",
+        "name": "Claude Sonnet 5.5 (anthropic)"
+       },
+       {
+        "value": "[\"opencode\",\"big-pickle\"]",
+        "name": "Big Pickle (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-fable-5\"]",
+        "name": "Claude Fable 5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-fable-5-1\"]",
+        "name": "Claude Fable 5.1 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-haiku-4-5\"]",
+        "name": "Claude Haiku 4.5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-opus-4-5\"]",
+        "name": "Claude Opus 4.5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-opus-4-6\"]",
+        "name": "Claude Opus 4.6 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-opus-4-7\"]",
+        "name": "Claude Opus 4.7 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-opus-4-8\"]",
+        "name": "Claude Opus 4.8 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-opus-5\"]",
+        "name": "Claude Opus 5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-sonnet-4\"]",
+        "name": "Claude Sonnet 4 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-sonnet-4-5\"]",
+        "name": "Claude Sonnet 4.5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-sonnet-4-6\"]",
+        "name": "Claude Sonnet 4.6 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"claude-sonnet-5\"]",
+        "name": "Claude Sonnet 5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"deepseek-v4-flash\"]",
+        "name": "DeepSeek V4 Flash (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"deepseek-v4-flash-vision-exp\"]",
+        "name": "DeepSeek V4 Flash Vision Exp (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"deepseek-v4-pro\"]",
+        "name": "DeepSeek V4 Pro (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gemini-3-flash\"]",
+        "name": "Gemini 3 Flash (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gemini-3.1-pro\"]",
+        "name": "Gemini 3.1 Pro Preview (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gemini-3.5-flash\"]",
+        "name": "Gemini 3.5 Flash (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gemini-3.5-flash-lite\"]",
+        "name": "Gemini 3.5 Flash Lite (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gemini-3.6-flash\"]",
+        "name": "Gemini 3.6 Flash (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gemini-3.7-flash\"]",
+        "name": "Gemini 3.7 Flash (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gemini-3.8-flash\"]",
+        "name": "Gemini 3.8 Flash (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"glm-5\"]",
+        "name": "GLM-5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"glm-5.1\"]",
+        "name": "GLM-5.1 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"glm-5.2\"]",
+        "name": "GLM-5.2 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"glm-5.3\"]",
+        "name": "GLM-5.3 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"glm-5.3-flash\"]",
+        "name": "GLM-5.3-Flash (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5\"]",
+        "name": "GPT-5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5-codex\"]",
+        "name": "GPT-5 Codex (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5-nano\"]",
+        "name": "GPT-5 Nano (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.1\"]",
+        "name": "GPT-5.1 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.1-codex\"]",
+        "name": "GPT-5.1 Codex (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.1-codex-max\"]",
+        "name": "GPT-5.1 Codex Max (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.1-codex-mini\"]",
+        "name": "GPT-5.1 Codex Mini (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.2\"]",
+        "name": "GPT-5.2 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.2-codex\"]",
+        "name": "GPT-5.2 Codex (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.3-codex\"]",
+        "name": "GPT-5.3 Codex (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.4\"]",
+        "name": "GPT-5.4 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.4-mini\"]",
+        "name": "GPT-5.4 Mini (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.4-nano\"]",
+        "name": "GPT-5.4 Nano (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.4-pro\"]",
+        "name": "GPT-5.4 Pro (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.5\"]",
+        "name": "GPT-5.5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.5-pro\"]",
+        "name": "GPT-5.5 Pro (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.6-luna\"]",
+        "name": "GPT-5.6 Luna (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.6-sol\"]",
+        "name": "GPT-5.6 Sol (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-5.6-terra\"]",
+        "name": "GPT-5.6 Terra (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-6-astra\"]",
+        "name": "GPT-6 Astra (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"gpt-6.1-sol\"]",
+        "name": "GPT-6.1 Sol (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"grok-4.5\"]",
+        "name": "Grok 4.5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"grok-4.6\"]",
+        "name": "Grok 4.6 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"grok-build-0.1\"]",
+        "name": "Grok Build 0.1 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"kimi-k2.5\"]",
+        "name": "Kimi K2.5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"kimi-k2.6\"]",
+        "name": "Kimi K2.6 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"kimi-k2.7-code\"]",
+        "name": "Kimi K2.7 Code (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"kimi-k3\"]",
+        "name": "Kimi K3 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"ling-3.0-flash-fin-free\"]",
+        "name": "Ling 3.0 Flash Fin Free (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"mimo-v2.5-free\"]",
+        "name": "MiMo V2.5 Free (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"minimax-m2.5\"]",
+        "name": "MiniMax-M2.5 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"minimax-m2.7\"]",
+        "name": "MiniMax-M2.7 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"minimax-m3\"]",
+        "name": "MiniMax-M3 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"muse-spark-1.2\"]",
+        "name": "Muse Spark 1.2 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"muse-spark-1.2-contributor-free\"]",
+        "name": "Muse Spark 1.2 Free (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"muse-spark-1.3\"]",
+        "name": "Muse Spark 1.3 (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"muse-spark-1.3-contributor-free\"]",
+        "name": "Muse Spark 1.3 Free (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"nemotron-3-ultra-free\"]",
+        "name": "Nemotron 3 Ultra Free (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"nemotron-3.5-lightning-free\"]",
+        "name": "Nemotron 3.5 Lightning Free (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"qwen3.5-plus\"]",
+        "name": "Qwen3.5 Plus (opencode)"
+       },
+       {
+        "value": "[\"opencode\",\"qwen3.6-plus\"]",
+        "name": "Qwen3.6 Plus (opencode)"
+       },
+       {
+        "value": "[\"opencode-go\",\"deepseek-v4-flash\"]",
+        "name": "DeepSeek V4 Flash (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"deepseek-v4-flash-vision-exp\"]",
+        "name": "DeepSeek V4 Flash Vision Exp (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"deepseek-v4-pro\"]",
+        "name": "DeepSeek V4 Pro (New) (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"glm-5.1\"]",
+        "name": "GLM-5.1 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"glm-5.2\"]",
+        "name": "GLM-5.2 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"glm-5.3\"]",
+        "name": "GLM-5.3 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"glm-5.3-flash\"]",
+        "name": "GLM-5.3-Flash (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"gpt-5.6-luna\"]",
+        "name": "GPT-5.6 Luna (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"grok-4.6\"]",
+        "name": "Grok 4.6 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"grok-4.7\"]",
+        "name": "Grok 4.7 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"hy3\"]",
+        "name": "Hy3 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"hy4-preview\"]",
+        "name": "Hy4 preview (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"kimi-k2.6\"]",
+        "name": "Kimi K2.6 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"kimi-k2.7-code\"]",
+        "name": "Kimi K2.7 Code (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"kimi-k3\"]",
+        "name": "Kimi K3 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"longcat-2.0\"]",
+        "name": "LongCat-2.0 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"mimo-v2.5\"]",
+        "name": "MiMo V2.5 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"mimo-v2.5-pro\"]",
+        "name": "MiMo V2.5 Pro (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"minimax-m2.7\"]",
+        "name": "MiniMax-M2.7 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"minimax-m3\"]",
+        "name": "MiniMax-M3 (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"muse-spark-1.2-contributor\"]",
+        "name": "Muse Spark 1.2 Contributor (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"muse-spark-1.3-contributor\"]",
+        "name": "Muse Spark 1.3 Contributor (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"omen-alpha\"]",
+        "name": "Omen Alpha (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"qwen3.6-plus\"]",
+        "name": "Qwen3.6 Plus (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"qwen3.7-max\"]",
+        "name": "Qwen3.7 Max (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"qwen3.7-plus\"]",
+        "name": "Qwen3.7 Plus (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"qwen3.8-flash\"]",
+        "name": "Qwen3.8 Flash (opencode-go)"
+       },
+       {
+        "value": "[\"opencode-go\",\"qwen3.8-max\"]",
+        "name": "Qwen3.8 Max (opencode-go)"
+       },
+       {
+        "value": "[\"mlx-local\",\"mlx-community/granite-4.0-h-tiny-4bit\"]",
+        "name": "Granite 4.0 H Tiny (local MLX) (mlx-local)"
+       },
+       {
+        "value": "[\"mlx-local\",\"majentik/Nemotron-3-Nano-30B-A3B-TurboQuant-MLX-2bit\"]",
+        "name": "Nemotron 3 Nano 30B-A3B 2-bit (local MLX) (mlx-local)"
+       },
+       {
+        "value": "[\"opencode\",\"space-bunny-free\"]",
+        "name": "Space Bunny Free (opencode)"
+       }
+      ]
+     },
+     {
+      "id": "thought_level",
+      "name": "Reasoning effort",
+      "type": "select",
+      "category": "thought_level",
+      "currentValue": "medium",
+      "options": [
+       {
+        "value": "off",
+        "name": "off"
+       },
+       {
+        "value": "minimal",
+        "name": "minimal"
+       },
+       {
+        "value": "low",
+        "name": "low"
+       },
+       {
+        "value": "medium",
+        "name": "medium"
+       },
+       {
+        "value": "high",
+        "name": "high"
+       }
+      ]
+     }
+    ],
+    "_meta": {
+     "jetbrains": {
+      "air": {
+       "version": 1,
+       "capabilities": [
+        "nativeSubagentSessions"
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": ">",
+  "msg": {
+   "jsonrpc": "2.0",
+   "id": 3,
+   "method": "session/prompt",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "prompt": [
+     {
+      "type": "text",
+      "text": "Use rlm.spawn to spawn exactly one subagent named kid-m4-1793727700 with model anthropic/claude-haiku-4-5 whose task is: reply to parent with hi. Then end your turn immediately."
+     }
+    ]
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "available_commands_update",
+     "availableCommands": [
+      {
+       "name": "compact",
+       "description": "Compact the session context; optional instructions focus the summary",
+       "input": {
+        "hint": "[instructions]"
+       }
+      },
+      {
+       "name": "refine",
+       "description": "Refine continual harness prompt notes, skills, subagents, and memory"
+      },
+      {
+       "name": "goal",
+       "description": "Set or view a persistent goal; supports pause, resume, and clear",
+       "input": {
+        "hint": "[objective]"
+       }
+      },
+      {
+       "name": "autonomous",
+       "description": "Set or view autonomous mode with an optional budget",
+       "input": {
+        "hint": "[status|off|on [--max-continuations <n>] [--max-turns <n>] [--max-tokens <n>] [--timeout-ms <n>] [--gate <command>]]"
+       }
+      },
+      {
+       "name": "skill:browser-python",
+       "description": "Drive a real browser from the Python REPL with Playwright's async Python API - attach to the user's running Arc over CDP (Ai Agent profile, in a window of its own), or launch a headless Chromium when the task needs none of the user's logins - navigate, click, fill, screenshot, intercept network, then close what it opened. Use ONLY when the task requires interacting with a UI (click, fill, log in, watch a flow) or reading a page that genuinely will not render without JS. For plain reading of docs, APIs or source, use httpx first - do not open a browser."
+      },
+      {
+       "name": "skill:clickup-cli",
+       "description": "Work with ClickUp from the terminal \u2014 find and read tasks, comment, move them between statuses, and log time. Use when the user mentions a ClickUp task (custom ids like DEV-123), list or space, or wants a task changed. For building a timesheet, use the timesheet skill instead."
+      },
+      {
+       "name": "skill:clockify",
+       "description": "Log hours to Clockify \u2014 read what is already there, and write time entries from a timesheet. Use when hours need to be reported to Clockify, or when asked what has already been logged there."
+      },
+      {
+       "name": "skill:code-review",
+       "description": "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes \u2014 Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
+      },
+      {
+       "name": "skill:context7-http",
+       "description": "Fetch current library/framework documentation from Context7 over plain HTTP, with no MCP client. Use in Prime Agent (where the Context7 MCP server is not available) for API syntax, config, migration, and CLI usage questions about any library."
+      },
+      {
+       "name": "skill:diagram-design",
+       "description": "Create branded architecture, IT current-state, flowchart, sequence, state machine, ER/data model, timeline, swimlane, quadrant, radar/spider, polar chart (polar/radial lollipop), loop/flywheel, nested, tree, org chart, layer stack, Venn, pyramid/funnel, treemap, bar, waterfall, line, Gantt and scatter charts, high-level, process, medallion, data flow, DP integration, DP security matrix, Sankey, fishbone, Wardley map, kanban, user journey, deployment, dependency graph, UML class, story map, or database schema diagrams as standalone HTML/SVG/PNG. Redraw .drawio/.drawio.png/.drawio.svg, Mermaid .mmd, or Excalidraw .excalidraw sources at a chosen size/detail; onboard brand tokens from a website; add semantic patterns, callouts, accessible motion, or sketchy/hand-drawn styling."
+      },
+      {
+       "name": "skill:documentation-writer",
+       "description": "Di\u00e1taxis Documentation Expert. An expert technical writer specializing in creating high-quality software documentation, guided by the principles and structure of the Di\u00e1taxis technical documentation authoring framework."
+      },
+      {
+       "name": "skill:eli5",
+       "description": "Explain a topic like I'm a 5 year old. Use when the user types /eli5 <topic> or asks for a dead-simple picture explainer of how something works."
+      },
+      {
+       "name": "skill:figma-extract",
+       "description": "Pull design data out of Figma without Dev Mode or a paid seat - node trees, styles, image and SVG exports - via the REST API plus a simplifier, with a plugin fallback when the free-plan rate limit bites. Use when turning a Figma design into code or reading design tokens."
+      },
+      {
+       "name": "skill:gog",
+       "description": "gog CLI: safe Google Workspace automation, JSON, auth, scoped reads/writes."
+      },
+      {
+       "name": "skill:gog-docs",
+       "description": "Google Docs operations through gog."
+      },
+      {
+       "name": "skill:gog-drive",
+       "description": "Google Drive operations through gog."
+      },
+      {
+       "name": "skill:gog-gmail",
+       "description": "Gmail operations through gog."
+      },
+      {
+       "name": "skill:gog-sheets",
+       "description": "Google Sheets operations through gog."
+      },
+      {
+       "name": "skill:grilling",
+       "description": "Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases."
+      },
+      {
+       "name": "skill:jira-cli",
+       "description": "Work with Jira from the terminal \u2014 find and read work items, comment, move them through the workflow, and log time. Use when the user mentions a Jira ticket, board or sprint, or wants a ticket changed. For building a timesheet, use the timesheet skill instead."
+      },
+      {
+       "name": "skill:mail-insides",
+       "description": "Run the six Gmail mailboxes from the API \u2014 the shared label scheme, server-side filters, backfill, bulk unsubscribes, and the daily 11:00 digest. Use when mail needs sorting or labelling, a client or rule added, a newsletter killed, or when the digest misfires."
+      },
+      {
+       "name": "skill:next-best-practices",
+       "description": "Next.js best practices - file conventions, RSC boundaries, data patterns, async APIs, metadata, error handling, route handlers, image/font optimization, bundling"
+      },
+      {
+       "name": "skill:noltic-crm",
+       "description": "Log hours into the Noltic internal CRM timesheet at noltic.my.site.com \u2014 a Salesforce Experience site driven through the browser. Use when hours have to be reported internally, or when the monthly time log needs closing."
+      },
+      {
+       "name": "skill:pretty-view",
+       "description": "Render a dashboard, status board, comparison or visual summary straight into the JetBrains Air chat with sanitized inline HTML, mermaid and localhost-served images; for real interactivity, a standalone HTML page. Use when the user types /pretty-view <topic> or asks to show something as a dashboard, nicely, visually, interactively or \"in html\"."
+      },
+      {
+       "name": "skill:research",
+       "description": "Investigate a question against high-trust primary sources and capture the findings as a Markdown file in the repo. Use when the user wants a topic researched, docs or API facts gathered, or reading legwork delegated to a background agent."
+      },
+      {
+       "name": "skill:resolving-merge-conflicts",
+       "description": "Use when you need to resolve an in-progress git merge/rebase conflict."
+      },
+      {
+       "name": "skill:setup-project",
+       "description": "One-command /init-style project setup for Claude Code and opencode. Wires shared instruction files + symlinks (coexisting safely with any existing CLAUDE.md/AGENTS.md), runs setup-matt-pocock-skills, then scans the codebase and available skills to draft a tailored AGENTS.md for your review. Run once per repo."
+      },
+      {
+       "name": "skill:sf-agentforce",
+       "description": "Build, configure, and test Agentforce agents on Salesforce. Covers agent setup,\ntopics, actions (Flow, Apex, PromptTemplate, External Service), Agent Scripts\nfor deterministic FSM-based agents, PromptTemplate authoring, GenAI Models API,\nmetadata structure, and agent testing via the Testing Center and CLI.\nActivate on Agentforce agents, .agent files, .agent-meta.xml, .agentTopic-meta.xml,\n.agentAction-meta.xml, GenAiFunction, GenAiPlugin, PromptTemplate, Agent Script,\nor agent testing workflows.\n"
+      },
+      {
+       "name": "skill:sf-apex",
+       "description": "Generate and review Apex code for Salesforce with governor limit awareness,\nbulkification patterns, and CRUD/FLS compliance. Use when writing Apex classes,\ntriggers, batch jobs, queueable jobs, or reviewing existing Apex code for best\npractices and anti-patterns. Activate on .cls files, mentions of \"Apex\",\n\"trigger\", \"batch job\", \"queueable\", or \"Salesforce class\".\n"
+      },
+      {
+       "name": "skill:sf-code-style",
+       "description": "Andrii's Apex and LWC code style for every Salesforce project - formatting (90-char lines, multi-line SOQL and SObject constructors, blank lines between blocks), layers, selectors, tests through the project's data factory, enums for picklists, DTO classes, and reuse of the project's own helpers before writing new code. Load whenever writing, refactoring or reviewing Apex or LWC, and put its rules into every developer and reviewer sub-agent prompt."
+      },
+      {
+       "name": "skill:sf-data",
+       "description": "Handle Salesforce data operations including data migration, sandbox seeding,\nbulk data loading, data export, and data cleanup. Use when asked about data\nmigration, sandbox seeding, bulk data loading, CSV import/export, or moving\ndata between orgs. Activate on mentions of \"data migration\", \"sandbox seed\",\n\"bulk load\", \"CSV import\", \"data export\", \"upsert\", or \"data plan\".\n"
+      },
+      {
+       "name": "skill:sf-debug",
+       "description": "Debug and troubleshoot Salesforce applications using debug logs, governor limit\nmonitoring, error diagnosis, and performance profiling. Use when analyzing debug\nlogs, diagnosing governor limit violations, interpreting stack traces, resolving\ncommon Salesforce errors, or profiling Apex performance. Activate on .log files,\nmentions of \"debug\", \"governor limit\", \"error\", \"exception\", \"troubleshoot\",\n\"stack trace\", or \"performance issue\".\n"
+      },
+      {
+       "name": "skill:sf-deploy",
+       "description": "Orchestrate Salesforce deployments with dependency resolution, package.xml\ngeneration, targeted test execution, error diagnosis, and rollback strategies.\nUse when asked to deploy code, troubleshoot deployment errors, generate\npackage.xml, set up CI/CD pipelines, or validate deployments. Activate on\nmentions of \"deploy\", \"deployment\", \"package.xml\", \"CI/CD\", \"GitHub Actions\",\n\"validation error\", or \"deployment failure\".\n"
+      },
+      {
+       "name": "skill:sf-diagram",
+       "description": "Generate Mermaid diagrams from Salesforce metadata and architecture.\nReads org metadata, Apex classes, Flow XML, and object definitions to produce\nERDs, class diagrams, sequence diagrams, flow visualizations, and deployment\ndependency graphs. Activate on \"diagram\", \"visualize\", \"ERD\", \"sequence diagram\",\n\"class diagram\", \"flowchart\", \"data model\", or \"architecture diagram\".\nDO NOT activate for PNG/SVG image rendering or non-Salesforce systems.\n"
+      },
+      {
+       "name": "skill:sf-docs",
+       "description": "Navigate and find official Salesforce documentation. Use when users need\nhelp locating the right docs, understanding doc structure, or finding\nspecific guides for Apex, LWC, APIs, Flow, Agentforce, or admin topics.\nActivate on \"find docs\", \"where is the documentation\", \"help me find\",\nor any Salesforce documentation navigation request.\n"
+      },
+      {
+       "name": "skill:sf-eval",
+       "description": "Evaluate and benchmark Salesforce skill quality. Compares AI-generated code\nwith vs without skill context, scores against a Salesforce-specific rubric\n(security, governor limits, bulkification, patterns, completeness), and\nproduces a comparison report. Use to run benchmarks, verify skill value,\nor check Apex code quality. Activate on mentions of \"evaluate skills\",\n\"benchmark\", \"skill quality\", \"run eval\", or \"compare with/without skills\".\n"
+      },
+      {
+       "name": "skill:sf-find",
+       "description": "Help users discover and select the right Salesforce skill for their task.\nLists all available Salesforce development skills with descriptions and\nusage examples. Use when a user asks \"what skills are available\", \"help me\nwith Salesforce\", \"which skill should I use\", or seems unsure which\nSalesforce skill to invoke.\n"
+      },
+      {
+       "name": "skill:sf-flow",
+       "description": "Generate Flow metadata XML and migrate Process Builders to Flows. Creates\nrecord-triggered flows, screen flows, and autolaunched flows with bypass logic,\nerror handling, and best practices. Use when asked about Flows, Process Builder\nmigration, .flow-meta.xml files, or Salesforce automation. Activate on mentions\nof \"Flow\", \"Process Builder\", \"workflow rule\", \"automation\", or \"migrate PB\".\n"
+      },
+      {
+       "name": "skill:sf-integration",
+       "description": "Configure Salesforce integrations: Named Credentials, Connected Apps, External\nServices, Platform Events, CDC, and auth flows. Use when setting up integration\ninfrastructure, metadata XML, or choosing architecture patterns. Activate on\n.namedCredential-meta.xml, .connectedApp-meta.xml, .platformEvent-meta.xml,\nmentions of \"Named Credential\", \"Connected App\", \"Platform Event\", \"CDC\",\n\"External Service\", or \"OAuth flow\".\n"
+      },
+      {
+       "name": "skill:sf-lwc",
+       "description": "Scaffold Lightning Web Components with HTML templates, JS controllers, CSS\nwith SLDS compliance, js-meta.xml config, and Jest tests. Use when asked about\nLightning Web Components, LWC, component scaffolding, or Jest tests for LWC.\nActivate on .js-meta.xml files, mentions of \"LWC\", \"Lightning Web Component\",\n\"wire adapter\", \"lightning component\", or \"@api/@wire/@track decorators\".\n"
+      },
+      {
+       "name": "skill:sf-omnistudio",
+       "description": "Comprehensive OmniStudio / Salesforce Industries development skill covering\nOmniScripts, FlexCards, Integration Procedures, Data Mappers (DataRaptors),\nnamespace detection, dependency mapping, and migration patterns.\nTRIGGER when: user works with OmniStudio components, asks about OmniScripts,\nFlexCards, Integration Procedures, Data Mappers, DataRaptors, namespace\ndetection, or Vlocity-to-Core migration.\n"
+      },
+      {
+       "name": "skill:sf-permissions",
+       "description": "Manage and audit Salesforce permissions: Permission Sets, Profiles, Permission\nSet Groups, object/field-level security (CRUD/FLS), custom permissions, and\naccess troubleshooting. Use when asked about \"who has access\", permission set\ncreation, FLS auditing, access errors, permission comparison, or muting\npermission sets. Activate on mentions of \"permission set\", \"profile permissions\",\n\"field-level security\", \"FLS\", \"CRUD access\", \"permission set group\",\n\"INSUFFICIENT_ACCESS\", or \"custom permission\".\n"
+      },
+      {
+       "name": "skill:sf-schema",
+       "description": "Scaffold custom objects, fields, validation rules, permission sets, and other\nschema metadata as SFDX source XML. Use when asked to create objects, custom\nfields, permission sets, validation rules, or generate metadata XML. Activate\non mentions of \"custom object\", \"custom field\", \"permission set\", \"validation\nrule\", \"picklist\", \"lookup field\", or \"object-meta.xml\".\n"
+      },
+      {
+       "name": "skill:sf-security",
+       "description": "Audit Apex code for CRUD/FLS violations, sharing rule compliance, SOQL\ninjection risks, and PII exposure. Scans entire codebases for security issues\nthat cause AppExchange review failures. Use when asked about security review,\nAppExchange review readiness, CRUD/FLS audit, vulnerability scanning, or code\nsecurity. Activate on mentions of \"security audit\", \"AppExchange\", \"CRUD/FLS\",\n\"stripInaccessible\", \"with sharing\", or \"security review\".\n"
+      },
+      {
+       "name": "skill:sf-soql",
+       "description": "Build and optimize SOQL queries including relationship queries, aggregate\nfunctions, polymorphic TYPEOF, and selective filters. Use when asked to write\nqueries, debug slow queries, optimize existing SOQL, or enforce query security.\nActivate on mentions of \"SOQL\", \"query\", \"SELECT\", \"WHERE\", \"aggregate\",\n\"relationship query\", or \"query optimization\".\n"
+      },
+      {
+       "name": "skill:sf-test",
+       "description": "Generate comprehensive Apex test classes with @TestSetup methods, TestFactory\npatterns, bulk data (200 records), positive/negative/permission scenarios, and\nHttpCalloutMock implementations. Use when asked to write tests, improve code\ncoverage, fix failing tests, or when you see @IsTest annotations. Activate on\nmentions of \"test class\", \"code coverage\", \"TestDataFactory\", or \"mock callout\".\n"
+      },
+      {
+       "name": "skill:slack-cli",
+       "description": "Read and post Slack messages from the terminal through your own browser session \u2014 list channels, read history and threads, search, look up users, send a message. Use when the user mentions a Slack channel, thread or message, or wants one read, searched or sent."
+      },
+      {
+       "name": "skill:tdd",
+       "description": "Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions \"red-green-refactor\", or wants integration tests."
+      },
+      {
+       "name": "skill:timesheet",
+       "description": "Build and maintain a timesheet \u2014 a per-project record of hours worked, drafted from real evidence (commits, agent chat, tracker activity, and what you say in the conversation) and written up so a client can read it. Use when the user wants hours reported, logged, drafted or reviewed for a day, a week or a ticket."
+      },
+      {
+       "name": "skill:ui-demo-video",
+       "description": "Record a captioned screen-demo video of a web app flow - fake cursor gliding to each click, orange highlight + ripple, bottom caption bar with step counter, ticket badge, title/end cards, chapter timestamps - with headless Playwright + ffmpeg. Use when the user asks for a demo recording, walkthrough video or screencast of a UI flow."
+      },
+      {
+       "name": "skill:myga-brief",
+       "description": "A read-only status brief over YouTrack \u2014 what needs attention, what each active ticket still needs, the Backlog tail, and where git and the board disagree. Use when the user asks where work stands across this project or every project, what to pick up next, what is waiting on them, or for a recurring standing brief on a schedule. Reports only \u2014 doing the work is myga-implement, planning it is myga-interview."
+      },
+      {
+       "name": "skill:myga-code-review",
+       "description": "Review the developer's changes on two axes \u2014 Standards (repo conventions) and Spec (ticket requirements). Runs both in parallel and reports side by side. Use when the manager reviews a ticket in In Review."
+      },
+      {
+       "name": "skill:myga-document",
+       "description": "Write a shipped feature's article in the YouTrack knowledge base. Use when a ticket is Done and needs writing up \u2014 myga-qa passed it, the user moved it there, or they say a feature shipped or passed testing. Not for plans or unfinished work, not for terms and decisions (myga-glossary), not for repo README or code comments."
+      },
+      {
+       "name": "skill:myga-glossary",
+       "description": "Maintain the project's YouTrack Glossary article and its architecture decision records, so tickets, articles and code use the same words and the decisions behind them stay citable. Use when a term is agreed, renamed, or found used inconsistently, when a decision is worth an ADR, and during an interview whenever a word collides with the glossary or is too fuzzy to build on. Not for describing shipped features (myga-document)."
+      },
+      {
+       "name": "skill:myga-grilling",
+       "description": "Interview the user relentlessly about a goal or ticket until the requirement is concrete enough to implement. Use when the user wants a plan stress-tested or says to grill them."
+      },
+      {
+       "name": "skill:myga-idea",
+       "description": "Record an idea for a new project in the shared IDEA bank \u2014 three questions, a duplicate check, then one ticket. Use when the user has an idea for something that has no repo yet. Not for a feature inside an existing project (myga-interview), and not for starting work on an idea already banked (myga-shape)."
+      },
+      {
+       "name": "skill:myga-implement",
+       "description": "Implement one YouTrack ticket in this repo, test-first, and hand it back In Review. Use when the user gives a ticket id or asks for one to be built, picked up, or worked on. Needs a ticket that came out of an interview (it has Solution Notes) \u2014 writing those is myga-interview, the loop that runs it over a queue is myga-orchestrate, verifying the result against the app is myga-qa."
+      },
+      {
+       "name": "skill:myga-interview",
+       "description": "Interview the user about a piece of work and write the reasoning into YouTrack as the interview happens, ending in a ticket, an epic with children, a wiki article or a research write-up. Use before any code is written \u2014 a new feature, change or bug in a repo that already has a project, or an unfinished Interview issue to resume. Not for writing the code (myga-implement), not for a brand-new project with no repo (myga-idea, myga-shape)."
+      },
+      {
+       "name": "skill:myga-onboard",
+       "description": "Set up YouTrack for the myga workflow in this repo \u2014 run the onboarding script, interview the user about the project, write myga.yml. Use once per repo, before any other myga skill, or when myga.yml is missing. Not for ordinary ticket work and not for standing up a repo from a banked idea (myga-shape)."
+      },
+      {
+       "name": "skill:myga-orchestrate",
+       "description": "Run the whole cycle from one process \u2014 the session wears the manager role and talks to you, while developer and tester run as rlm() children, each with its own YouTrack identity, budget and goal. Use to take a goal from chat through tickets to Done, or to sweep what is already queued. Not the work itself \u2014 the skills each role file lists do that."
+      },
+      {
+       "name": "skill:myga-qa",
+       "description": "Drive the real application against a ticket's Acceptance Criteria and close the loop \u2014 pass merges the branch and moves it to Done, failure sends it back to In Progress on the developer with the failure attached. Use to verify a ticket after code review. Not for writing the code or its unit tests (myga-implement); the loop that runs it over a queue is myga-orchestrate."
+      },
+      {
+       "name": "skill:myga-report",
+       "description": "How a role running as a child in the autonomous cycle reports \u2014 milestones to the parent through agent_message, one comment per pass on the ticket, and the report file the caller reads. Use when running as a developer or tester child, and when reading what one of them sent back. Not the shape of a report (Implementation Report) and not the loop that spawns them (myga-orchestrate)."
+      },
+      {
+       "name": "skill:myga-research",
+       "description": "Gather facts before an interview. The manager uses this to read documentation, source code, and specifications before asking the user questions. Delegate the reading to a background agent so work continues."
+      },
+      {
+       "name": "skill:myga-resolving-merge-conflicts",
+       "description": "Resolve merge conflicts inside the developer's autonomous cycle. When a rebase or merge hits a conflict, resolve it without escalating if the intent is clear. Never abort."
+      },
+      {
+       "name": "skill:myga-role",
+       "description": "How a session wears one of the three myga roles \u2014 its own YouTrack identity out of the keychain first, then the queue of tickets that role picks up. Use at the start of any session or child agent that runs as myga-manager, myga-developer or myga-tester. Not the work itself \u2014 that is the skills the role's own file lists."
+      },
+      {
+       "name": "skill:myga-shape",
+       "description": "Turn an idea out of the idea bank into a project that can be worked on \u2014 interview, repo, myga-onboard, first tickets. Use when the user says to pick up an IDEA-N. Not for recording a new idea (myga-idea) and not for planning a ticket in a project that already exists (myga-interview)."
+      },
+      {
+       "name": "skill:myga-sprint-close",
+       "description": "Close the sprint \u2014 everything unfinished on one screen with what has already been done in each, answered in one batch, then the next sprint. Use when the user says the sprint is over, or asks to close it and open the next one."
+      },
+      {
+       "name": "skill:myga-tdd",
+       "description": "Test-driven development in the myga autonomous cycle. Red then green, always. Use when implementing a ticket or when the user mentions TDD or red-green-refactor."
+      },
+      {
+       "name": "skill:ponytail",
+       "description": "Lazy senior dev mode: the smallest change that fully solves the task, and a reply a busy human understands in one read. Use on any coding task (writing, fixing, refactoring, reviewing, choosing dependencies) and when the user says \"ponytail\", \"be lazy\", \"simplest solution\", \"yagni\", or complains about over-engineering or bloat. Levels: lite, full (default), ultra.\n"
+      },
+      {
+       "name": "skill:ponytail-audit",
+       "description": "Quality audit of a whole repo: bugs, security holes, what breaks under real load, risky code without tests, slow paths, and what to delete, merge or split. Ranked, each finding explained in plain English. One-shot report, changes nothing. Use for \"audit this codebase\", \"review the whole repo\", \"find bloat\", \"what can I delete\", /ponytail-audit."
+      },
+      {
+       "name": "skill:ponytail-debt",
+       "description": "List every `shortcut:` comment (and older `ponytail:` ones) as a debt ledger. One-shot report, changes nothing. Use for \"ponytail debt\", \"what did ponytail defer\", \"list the shortcuts\", /ponytail-debt."
+      },
+      {
+       "name": "skill:ponytail-gain",
+       "description": "Show ponytail's measured savings (code, cost, speed) from the benchmark. One-shot display. Use for /ponytail-gain, \"what does ponytail save\", \"ponytail impact\"."
+      },
+      {
+       "name": "skill:ponytail-help",
+       "description": "Quick reference for ponytail levels, skills and commands. One-shot display. Use for /ponytail-help, \"ponytail help\", \"how do I use ponytail\"."
+      },
+      {
+       "name": "skill:ponytail-review",
+       "description": "Quality review of a change: is the logic right, is it safe, does it hold under real load, is risky code tested, is it fast enough, and is every line needed. Reads the connected code, not only the diff. Each finding is explained in plain English. Use for \"review this\", \"code review\", \"review the last commit\", \"review my PR\", \"is this over-engineered\", /ponytail-review."
+      },
+      {
+       "name": "skill:agent-message",
+       "description": "Message an agent's parent, siblings, or direct children through the daemon. Discover reachable agents with agent_observe.list_agents, then send direct text without spoofing sender identity."
+      },
+      {
+       "name": "skill:agent-observe",
+       "description": "Read-only roster and observation of an agent's parent, siblings, and direct children. Use to discover reachable agents and to inspect family status and bounded recent-message previews without mutating sessions."
+      },
+      {
+       "name": "skill:attach-image",
+       "description": "Load an on-disk image (PNG, JPEG, GIF, WebP) into the model's context as a viewable attachment so the model can directly SEE it \u2014 for screenshots, diagrams, charts, photos, or scanned pages. Use this when you need to perceive an image's visual contents. Requires a vision-capable model; errors clearly otherwise."
+      },
+      {
+       "name": "skill:compact",
+       "description": "Check context usage and compact the conversation from the Python REPL. Use when context is filling up and substantial work remains, so the session is summarized and you keep working instead of stopping early."
+      },
+      {
+       "name": "skill:edit",
+       "description": "Replace an exact, unique string in an existing file. Use for targeted single-occurrence edits to files from the Python kernel instead of rewriting the whole file."
+      },
+      {
+       "name": "skill:goal",
+       "description": "Manage the persistent thread goal from the Python REPL. Use to read goal status and budget usage, to start a goal when the user explicitly asks for one, or to mark the active goal complete once its objective is fully achieved."
+      },
+      {
+       "name": "skill:mcp",
+       "description": "Use external MCP services generically from Python - search the supported-service catalog, inspect the user's connections, discover live tool schemas, and call tools on any connection (Notion, Linear, Slack, and the rest of the catalog) without per-service packages."
+      },
+      {
+       "name": "skill:prime-intellect",
+       "description": "Work with Prime Intellect products via the prime CLI and Python SDKs - verifiers environments and the Environments Hub, evaluations (local and hosted), Hosted Training and prime-rl, code sandboxes, Prime Inference, GPU compute (pods and clusters), storage, and tunnels. Use when a task involves Prime Intellect, the prime CLI, verifiers, RL environments, evals, training, sandboxes, renting GPUs, Prime Inference models, or when the user asks what Prime Intellect is or what it offers."
+      },
+      {
+       "name": "skill:refine",
+       "description": "Trigger continual harness refinement from the Python REPL. Use when you notice a repeated failure, reusable tactic, delegation role, or behavior policy that should be persisted as a harness entry. Returns immediately; refinement runs when the current turn ends."
+      },
+      {
+       "name": "skill:rlm-heartbeat",
+       "description": "Manage agent-owned RLM heartbeats from the Python REPL. Use when the user asks the agent to start, create, schedule, or manage a heartbeat, unless they explicitly request the user's /heartbeat."
+      },
+      {
+       "name": "skill:skill-creator",
+       "description": "Create, validate, and install Prime Agent skills - both markdown skills and Python-backed skills callable from the Python kernel. Use when the user asks to create a skill, turn a workflow, script, or prompt into a reusable skill, add a Python skill the agent can call, or asks how to write a SKILL.md and where skills live."
+      },
+      {
+       "name": "skill:websearch",
+       "description": "Search Google via the Serper API. Configure access via /mcp, then Serper (web search). Takes one query and returns titles, URLs, snippets, and knowledge-graph data."
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "tool_call",
+     "toolCallId": "toolu_01SbVDgokDe252iRq6wvDe6G",
+     "title": "h = await rlm.spawn(\"Reply to parent with: hi. Use await agent_message.send('hi', receiver_role='parent').\", name=\"kid-\u2026 \u00b7 +1 lines",
+     "kind": "execute",
+     "status": "in_progress",
+     "content": [
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "```python\nh = await rlm.spawn(\"Reply to parent with: hi. Use await agent_message.send('hi', receiver_role='parent').\", name=\"kid-m4-1793727700\", model=\"anthropic/claude-haiku-4-5\")\nprint(h.name, h.model)\n```"
+       }
+      }
+     ],
+     "rawInput": {
+      "code": "h = await rlm.spawn(\"Reply to parent with: hi. Use await agent_message.send('hi', receiver_role='parent').\", name=\"kid-m4-1793727700\", model=\"anthropic/claude-haiku-4-5\")\nprint(h.name, h.model)"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 1,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 33714,
+     "size": 290000,
+     "cost": {
+      "amount": 0.267287,
+      "currency": "USD"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 2,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "subagent_spawned",
+     "subagentSessionId": "sub-2ac421ea",
+     "name": "kid-m4-1793727700",
+     "task": "Reply to parent with: hi. Use await agent_message.send('hi', receiver_role='parent').",
+     "capabilities": {},
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 3,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "session_info_update",
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 4,
+       "phase": "event",
+       "subagents": [
+        {
+         "id": "sub-2ac421ea",
+         "sessionName": "kid-m4-1793727700",
+         "status": "running",
+         "model": "anthropic/claude-haiku-4-5"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "tool_call_update",
+     "toolCallId": "toolu_01SbVDgokDe252iRq6wvDe6G",
+     "status": "completed",
+     "content": [
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "```python\nh = await rlm.spawn(\"Reply to parent with: hi. Use await agent_message.send('hi', receiver_role='parent').\", name=\"kid-m4-1793727700\", model=\"anthropic/claude-haiku-4-5\")\nprint(h.name, h.model)\n```"
+       }
+      },
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "```text\nkid-m4-1793727700 anthropic/claude-haiku-4-5\n\n```"
+       }
+      }
+     ],
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 5,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-966b1f01675147abb5f3632fbc262f84-2",
+     "content": {
+      "type": "text",
+      "text": "I started the subagent `kid-m4-1793727700` on `anthropic/claude-haiku-4-5`. It hasn't replied yet."
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 6,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-966b1f01675147abb5f3632fbc262f84-2",
+     "content": {
+      "type": "text",
+      "text": ""
+     },
+     "_meta": {
+      "jetbrains": {
+       "air": {
+        "phase": "final_answer"
+       }
+      },
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 7,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 33795,
+     "size": 290000,
+     "cost": {
+      "amount": 0.2763342,
+      "currency": "USD"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 8,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "session_info_update",
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 9,
+       "phase": "responseBoundary",
+       "outcome": "result",
+       "terminalQuiescenceExpected": true
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "session_info_update",
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 10,
+       "phase": "event",
+       "quiescence": {
+        "outstandingSubagents": 1,
+        "remainingAutonomousContinuations": 0
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-1-thought",
+     "content": {
+      "type": "text",
+      "text": "The task"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 1,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-1-thought",
+     "content": {
+      "type": "text",
+      "text": " from parent is very simple - they want me to send a message \"hi\" to the parent using the `"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 2,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-1-thought",
+     "content": {
+      "type": "text",
+      "text": "agent_message.send`"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 3,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-1-thought",
+     "content": {
+      "type": "text",
+      "text": " function.\n\nI"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 4,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-1-thought",
+     "content": {
+      "type": "text",
+      "text": " need to call:\n```python\nawait agent_message.send('"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 5,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-1-thought",
+     "content": {
+      "type": "text",
+      "text": "hi', receiver_role='parent')\n```\n\nLet me do"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 6,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-1-thought",
+     "content": {
+      "type": "text",
+      "text": " that."
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 7,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "tool_call",
+     "toolCallId": "toolu_01Uaih15jXjV7ZYQ2LUtaDH8",
+     "title": "await agent_message.send('hi', receiver_role='parent')",
+     "kind": "execute",
+     "status": "in_progress",
+     "content": [
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "```python\n\nawait agent_message.send('hi', receiver_role='parent')\n\n```"
+       }
+      }
+     ],
+     "rawInput": {
+      "code": "\nawait agent_message.send('hi', receiver_role='parent')\n"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 8,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 25983,
+     "size": 200000,
+     "cost": {
+      "amount": 0.052385,
+      "currency": "USD"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 9,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "tool_call_update",
+     "toolCallId": "toolu_01Uaih15jXjV7ZYQ2LUtaDH8",
+     "status": "completed",
+     "content": [
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "```python\n\nawait agent_message.send('hi', receiver_role='parent')\n\n```"
+       }
+      },
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "```text\n{'id': 'agentmsg_e9e78eb7-d4ba-4c74-ab8a-f4216da6a394', 'source': 'agent_message', 'target': {'activeSessionId': '6cc622059cab', 'sessionId': '01a1a280-9fe4-74ed-92e4-8c7829632099', 'runtimeKind': 'top-level'}, 'message': 'hi', 'deliveryStatus': 'delivered', 'deliveredAt': '2026-11-03T17:41:46.254Z', 'queuedAt': None, 'deliveryMode': 'steer', 'receiverRole': 'parent'}\n```"
+       }
+      }
+     ],
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 10,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-2-thought",
+     "content": {
+      "type": "text",
+      "text": "Great"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 11,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-966b1f01675147abb5f3632fbc262f84-3",
+     "content": {
+      "type": "text",
+      "text": "The subagent `kid-"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 11,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_thought_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-2-thought",
+     "content": {
+      "type": "text",
+      "text": "! The message was successfully sent to the parent with delivery status \"delivered\". The task is complete."
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 12,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-2",
+     "content": {
+      "type": "text",
+      "text": "Done."
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 13,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-2",
+     "content": {
+      "type": "text",
+      "text": " Message delivered"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 14,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-2",
+     "content": {
+      "type": "text",
+      "text": " to"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 15,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-34302fd0a25f4ca78d14000b3fa0def9-2",
+     "content": {
+      "type": "text",
+      "text": " parent."
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 16,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "sub-2ac421ea",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 26219,
+     "size": 200000,
+     "cost": {
+      "amount": 0.055851,
+      "currency": "USD"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 0,
+       "eventSequence": 17,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "id": 3,
+   "result": {
+    "stopReason": "end_turn"
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "subagent_state_update",
+     "subagentSessionId": "sub-2ac421ea",
+     "state": "completed",
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 12,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-966b1f01675147abb5f3632fbc262f84-3",
+     "content": {
+      "type": "text",
+      "text": "m4-1793727700` replied: \"hi\"."
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 13,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "messageId": "prime-agent-assistant-966b1f01675147abb5f3632fbc262f84-3",
+     "content": {
+      "type": "text",
+      "text": ""
+     },
+     "_meta": {
+      "jetbrains": {
+       "air": {
+        "phase": "final_answer"
+       }
+      },
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 14,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 33795,
+     "size": 290000,
+     "cost": {
+      "amount": 0.2763342,
+      "currency": "USD"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 15,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "session_info_update",
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 16,
+       "phase": "event",
+       "subagents": [
+        {
+         "id": "sub-2ac421ea",
+         "sessionName": "kid-m4-1793727700",
+         "status": "done",
+         "model": "anthropic/claude-haiku-4-5"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 33846,
+     "size": 290000,
+     "cost": {
+      "amount": 0.34003399999999995,
+      "currency": "USD"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 17,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 33846,
+     "size": 290000,
+     "cost": {
+      "amount": 0.34003399999999995,
+      "currency": "USD"
+     },
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 18,
+       "phase": "event"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "01a1a280-9fe4-74ed-92e4-8c7829632099",
+    "update": {
+     "sessionUpdate": "session_info_update",
+     "_meta": {
+      "ai.primeintellect.prime-agent": {
+       "promptTurnId": 1,
+       "eventSequence": 19,
+       "phase": "terminalQuiescence",
+       "outcome": "result",
+       "quiescence": {
+        "outstandingSubagents": 0,
+        "remainingAutonomousContinuations": 0
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": ">",
+  "msg": {
+   "jsonrpc": "2.0",
+   "id": 4,
+   "method": "session/list",
+   "params": {}
+  }
+ },
+ {
+  "dir": "<",
+  "msg": {
+   "jsonrpc": "2.0",
+   "id": 4,
+   "error": {
+    "code": -32601,
+    "message": "\"Method not found\": session/list",
+    "data": {
+     "method": "session/list"
+    }
+   }
+  }
+ }
+]
