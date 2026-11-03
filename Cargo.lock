@@ -22611,6 +22611,7 @@ dependencies = [
  "agent_skills",
  "agent_ui",
  "anyhow",
+ "apex_assist",
  "ashpd",
  "askpass",
  "assets",

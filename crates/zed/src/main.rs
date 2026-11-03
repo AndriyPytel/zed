@@ -746,6 +746,7 @@ fn main() {
         project_panel::init(cx);
         outline_panel::init(cx);
         salesforce_ui::init(cx);
+        apex_assist::init(cx);
         tasks_ui::init(cx);
         snippets_ui::init(cx);
         channel::init(&app_state.client.clone(), app_state.user_store.clone(), cx);

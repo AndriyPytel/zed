@@ -172,6 +172,7 @@ onboarding.workspace = true
 outline.workspace = true
 outline_panel.workspace = true
 salesforce_ui.workspace = true
+apex_assist.workspace = true
 parking_lot.workspace = true
 paths.workspace = true
 picker.workspace = true
