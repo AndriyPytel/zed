@@ -215,6 +215,7 @@ pub struct AgentSettings {
     pub flexible: bool,
     pub max_idle_retained_threads: usize,
     pub threads_sidebar: ThreadsSidebarSettings,
+    pub ai_usage_command: Option<String>,
     pub default_width: Pixels,
     pub default_height: Pixels,
     pub max_content_width: Option<Pixels>,
@@ -786,6 +787,7 @@ impl Settings for AgentSettings {
                     .into_gpui()
                     .clamp(THREADS_LIST_MIN_WIDTH, THREADS_LIST_MAX_WIDTH),
             },
+            ai_usage_command: agent.ai_usage.and_then(|ai_usage| ai_usage.command),
             default_width: agent.default_width.unwrap().into_gpui(),
             default_height: agent.default_height.unwrap().into_gpui(),
             max_content_width: if agent.limit_content_width.unwrap() {

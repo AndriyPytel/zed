@@ -59,6 +59,17 @@ pub struct ThreadsSidebarSettingsContent {
     pub default_width: Option<crate::PixelSetting>,
 }
 
+#[with_fallible_options]
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom, Debug, Default)]
+pub struct AiUsageSettingsContent {
+    /// Shell command that prints plan limits as JSON
+    /// `{"limits":[{"name":"5h","used_percent":42,"resets_at":"2026-11-03T20:00:00Z"}]}`.
+    /// When set, the threads sidebar footer shows an AI Usage ring.
+    ///
+    /// Default: null
+    pub command: Option<String>,
+}
+
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum SidebarSide {
     #[default]
@@ -260,6 +271,8 @@ pub struct AgentSettingsContent {
     pub max_idle_retained_threads: Option<usize>,
     /// Settings for the threads sidebar.
     pub threads_sidebar: Option<ThreadsSidebarSettingsContent>,
+    /// Settings for the AI Usage indicator in the threads sidebar.
+    pub ai_usage: Option<AiUsageSettingsContent>,
     /// Default fixed width in pixels when the agent panel is docked to the left or right and
     /// `flexible` is false.
     ///

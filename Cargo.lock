@@ -16793,7 +16793,6 @@ dependencies = [
  "serde",
  "serde_json",
  "settings",
- "serde_json_lenient",
  "telemetry",
  "theme",
  "theme_settings",

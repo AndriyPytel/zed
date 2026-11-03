@@ -7817,10 +7817,14 @@ impl Sidebar {
         if self.ai_usage_task.is_some() {
             return;
         }
+        let command = AgentSettings::get_global(cx)
+            .ai_usage_command
+            .clone()
+            .filter(|command| !command.trim().is_empty());
         self.ai_usage_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let command = session_usage::configured_command()?;
+                    let command = command?;
                     let limits = session_usage::run_command(&command);
                     Some((command, limits))
                 })

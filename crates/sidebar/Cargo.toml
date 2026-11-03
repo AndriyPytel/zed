@@ -42,7 +42,6 @@ remote.workspace = true
 remote_connection.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_json_lenient.workspace = true
 settings.workspace = true
 telemetry.workspace = true
 theme.workspace = true

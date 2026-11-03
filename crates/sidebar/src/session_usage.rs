@@ -17,17 +17,6 @@ struct UsageReport {
     limits: Vec<UsageLimit>,
 }
 
-pub fn configured_command() -> Option<String> {
-    let path = util::paths::home_dir().join(".config/zed/settings.json");
-    let settings: serde_json_lenient::Value =
-        serde_json_lenient::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    settings
-        .pointer("/agent/ai_usage/command")?
-        .as_str()
-        .filter(|command| !command.trim().is_empty())
-        .map(str::to_string)
-}
-
 pub fn run_command(command: &str) -> Option<Vec<UsageLimit>> {
     let output = Command::new("sh").arg("-c").arg(command).output().ok()?;
     if !output.status.success() {

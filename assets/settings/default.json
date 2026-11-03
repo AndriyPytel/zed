@@ -1186,6 +1186,12 @@
     // agent panel. Set to 0 to unload every eligible idle thread when it is
     // no longer active.
     "max_idle_retained_threads": 5,
+    // Shell command printing plan limits as JSON, shown as an AI Usage ring in the
+    // Threads Sidebar footer:
+    // {"limits":[{"name":"5h","used_percent":42,"resets_at":"2026-11-03T20:00:00Z"}]}
+    "ai_usage": {
+      "command": null
+    },
     // Settings for the sidebar holding the agent panel and the list of agent threads.
     "threads_sidebar": {
       // Where to position the Threads Sidebar. Can be 'left' or 'right'.
