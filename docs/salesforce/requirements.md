@@ -13,9 +13,9 @@ Status: ✅ done+verified in app · 🟡 done, not verified in app · 🔧 in pr
 - ✅ AI icon on right stripe opens Agent Sessions; + New Session; every chat is an editor tab
 - 🟡 Empty "New … Thread" drafts hidden from the list
 - 🟡 Opening an archived session does not crash
-- 🔧 Subagents nested under the parent session, open as live chat tab (sessions2-dev)
-- ⬜ Chat rendering: inline HTML (`parse_html`), `<span style="color/background">`, https images
-- ⬜ Salesforce Ids in chat messages are links into the project's target-org
+- ✅ Subagents nested under the parent session, open as live chat tab
+- ✅ Chat: `<span style=color>`; 🟡 background, https images (wikimedia rejects Zed's User-Agent with 400 — test another host), `<details>` renders expanded
+- ✅ Salesforce Ids in chat messages are links (click → org not yet clicked)
 
 ## Salesforce (Illuminated Cloud parity)
 - ✅ Anonymous Apex (SOAP, per-category levels incl. Data Access, cmd-enter)
@@ -26,11 +26,14 @@ Status: ✅ done+verified in app · 🟡 done, not verified in app · 🔧 in pr
 - 🟡 Compare with Server (menu, no modal)
 - 🔧 Ids as links into the org: SOQL cells, Apex/Log Analyzer logs (sf-links-dev)
 - 🔧 Open in Org from project panel, Flows -> Flow Builder (sf-links-dev)
-- 🔧 Status bar connection widget: org list, set default, open org in browser (sf-links-dev)
+- ✅ Status bar connection widget: org list, set default, open org in browser
 - 🟡 Delete from Server in the project panel menu (with confirm)
 - 🟡 Verify in app: Push / Pull / Deploy Modified / Deploy All actions; cmd-c cell copy; wide-table column widths
 - 🟡 Retrieve dialog: right-click on a folder pre-checks its components even when Local Only filter is off (show them)
 - 🟡 Fresh logs appear in Log Analyzer without manual Refresh (refresh after an Anonymous Apex run in the same org)
+
+## Tooling
+- ✅ Apex LSP: `aer` v1.4.48 in ~/.local/bin, `aer lsp` starts
 
 ## Open questions to the user
 - Delete test DebugLevel `ZedFork` / TraceFlag / ApexLog from FSL_Playground?
