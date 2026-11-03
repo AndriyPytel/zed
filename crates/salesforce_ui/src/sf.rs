@@ -11,11 +11,13 @@ pub fn sf_path() -> String {
 
 /// Runs `sf <args> --json` and returns the `result` of the CLI envelope. The CLI prints its
 /// error envelope on stdout and exits non-zero, so stdout is parsed before the exit status.
+/// `SF_TEMP_SHOW_SECRETS` stops `sf org display` from redacting the access token the SOAP call needs.
 pub async fn run_sf(args: &[&str], cwd: &Path) -> Result<Value> {
     let output = new_command("sf")
         .args(args)
         .arg("--json")
         .env("PATH", sf_path())
+        .env("SF_TEMP_SHOW_SECRETS", "true")
         .current_dir(cwd)
         .stdin(Stdio::null())
         .output()

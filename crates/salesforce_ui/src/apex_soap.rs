@@ -7,12 +7,12 @@ pub const LEVELS: [&str; 8] = [
     "NONE", "ERROR", "WARN", "INFO", "DEBUG", "FINE", "FINER", "FINEST",
 ];
 
-/// UI label and SOAP `LogCategory` name. The Apex WSDL has no Data Access category, so the
-/// panel does not offer one.
-pub const CATEGORIES: [(&str, &str); 10] = [
+/// UI label and SOAP `LogCategory` name.
+pub const CATEGORIES: [(&str, &str); 11] = [
     ("Apex Code", "Apex_code"),
     ("Apex Profiling", "Apex_profiling"),
     ("Callout", "Callout"),
+    ("Data Access", "Data_access"),
     ("Database", "Db"),
     ("NBA", "Nba"),
     ("System", "System"),
@@ -80,7 +80,7 @@ pub fn build_request(session_id: &str, code: &str, levels: &[usize]) -> String {
     let mut categories = String::new();
     for ((_, category), level) in CATEGORIES.iter().zip(levels) {
         categories.push_str(&format!(
-            "<apex:categories><apex:category>{category}</apex:category><apex:categoryLevel>{}</apex:categoryLevel></apex:categories>",
+            "<apex:categories><apex:category>{category}</apex:category><apex:level>{}</apex:level></apex:categories>",
             level_name(*level)
         ));
     }
@@ -246,7 +246,7 @@ mod tests {
     fn request_carries_levels_and_escapes_code() {
         let levels = vec![4; CATEGORIES.len()];
         let xml = build_request("tok", "if (a < b && c) {}", &levels);
-        assert!(xml.contains("<apex:category>Db</apex:category><apex:categoryLevel>Debug</apex:categoryLevel>"));
+        assert!(xml.contains("<apex:category>Db</apex:category><apex:level>Debug</apex:level>"));
         assert!(xml.contains("if (a &lt; b &amp;&amp; c) {}"));
     }
 
