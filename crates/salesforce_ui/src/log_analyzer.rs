@@ -104,12 +104,25 @@ impl LogAnalyzerPanel {
         let project = workspace.project().clone();
         let org = cx.new(|cx| OrgSelector::new("log-analyzer-org", project.clone(), window, cx));
         let org_subscription = cx.subscribe_in(&org, window, |this, _, event, window, cx| {
-            let OrgSelectorEvent::LoadFailed(message) = event else {
-                return;
-            };
-            this.log.update(cx, |log, cx| log.set_message(message, window, cx));
+            match event {
+                OrgSelectorEvent::LoadFailed(message) => {
+                    this.log.update(cx, |log, cx| log.set_message(message, window, cx))
+                }
+                OrgSelectorEvent::Changed => this.refresh(window, cx),
+            }
         });
-        let table = cx.new(|cx| ResultsTable::new(false, cx));
+        let table = cx.new(|cx| {
+            let mut table = ResultsTable::new(false, cx);
+            table.set_result(
+                QueryResult {
+                    columns: COLUMNS.iter().map(|name| name.to_string()).collect(),
+                    rows: Vec::new(),
+                    nodes: Vec::new(),
+                },
+                cx,
+            );
+            table
+        });
         let table_subscription = cx.subscribe_in(&table, window, |this, _, event, window, cx| {
             let ResultsEvent::RowSelected(row) = event;
             this.open_log(*row, window, cx);
