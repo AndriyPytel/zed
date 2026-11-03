@@ -889,6 +889,10 @@ pub struct ProjectPanelSettingsContent {
     ///
     /// Default: false
     pub hide_hidden: Option<bool>,
+    /// Whether to hide `*-meta.xml` files that sit next to their Salesforce source file.
+    ///
+    /// Default: false
+    pub hide_salesforce_meta_files: Option<bool>,
     /// Whether to stick parent directories at top of the project panel.
     ///
     /// Default: true

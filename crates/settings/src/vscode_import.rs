@@ -863,6 +863,7 @@ impl VsCodeSettings {
             git_status: self.read_bool("git.decorations.enabled"),
             hide_gitignore: self.read_bool("explorer.excludeGitIgnore"),
             hide_hidden: None,
+            hide_salesforce_meta_files: None,
             hide_root: None,
             indent_guides: None,
             indent_size: None,

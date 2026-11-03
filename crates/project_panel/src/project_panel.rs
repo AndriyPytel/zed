@@ -62,8 +62,9 @@ use svg_preview::svg_preview_view::SvgPreviewView;
 use theme_settings::ThemeSettings;
 use ui::{
     ContextMenu, DecoratedIcon, IconDecoration, IconDecorationKind, IndentGuideColors,
-    IndentGuideLayout, Indicator, KeyBinding, ListItem, ListItemSpacing, ProjectEmptyState,
-    ScrollAxes, ScrollableHandle, Scrollbars, StickyCandidate, Tooltip, WithScrollbar, prelude::*,
+    IndentGuideLayout, Indicator, KeyBinding, ListItem, ListItemSpacing, PopoverMenu,
+    ProjectEmptyState, ScrollAxes, ScrollableHandle, Scrollbars, StickyCandidate, Tooltip,
+    WithScrollbar, prelude::*,
 };
 use util::{
     ResultExt, TryFutureExt,
@@ -860,7 +861,10 @@ impl ProjectPanel {
                     if project_panel_settings.hide_root != new_settings.hide_root {
                         this.update_visible_entries(None, false, false, window, cx);
                     }
-                    if project_panel_settings.hide_hidden != new_settings.hide_hidden {
+                    if project_panel_settings.hide_hidden != new_settings.hide_hidden
+                        || project_panel_settings.hide_salesforce_meta_files
+                            != new_settings.hide_salesforce_meta_files
+                    {
                         this.update_visible_entries(None, false, false, window, cx);
                     }
                     if project_panel_settings.sort_mode != new_settings.sort_mode {
@@ -1161,9 +1165,28 @@ impl ProjectPanel {
                 && (cfg!(target_os = "windows")
                     || (settings.hide_root && visible_worktrees_count == 1));
             let should_show_compare = !is_dir && self.file_abs_paths_to_diff(cx).is_some();
-            let salesforce_path = worktree
+            let is_salesforce_worktree = worktree
                 .entry_for_path(RelPath::from_unix_str("sfdx-project.json").unwrap())
-                .map(|_| worktree.absolutize(&entry.path).to_string_lossy().into_owned());
+                .is_some();
+            let salesforce_path = is_salesforce_worktree.then(|| {
+                worktree
+                    .absolutize(&entry.path)
+                    .to_string_lossy()
+                    .into_owned()
+            });
+
+            let new_directory = is_salesforce_worktree.then(|| {
+                let dir = if is_dir {
+                    entry.path.clone()
+                } else {
+                    entry
+                        .path
+                        .parent()
+                        .map(|parent| parent.into())
+                        .unwrap_or_else(|| entry.path.clone())
+                };
+                worktree.absolutize(&dir)
+            });
 
             let (has_git_repo, has_history) = {
                 let project_path = project::ProjectPath {
@@ -1197,6 +1220,14 @@ impl ProjectPanel {
                     } else {
                         menu.action("New File", Box::new(NewFile))
                             .action("New Folder", Box::new(NewDirectory))
+                            .when_some(new_directory, |menu, directory| {
+                                menu.submenu("New", move |mut submenu, _, _| {
+                                    for (label, action) in salesforce_new_entries(&directory) {
+                                        submenu = submenu.action(label, action);
+                                    }
+                                    submenu
+                                })
+                            })
                             .separator()
                             .when(is_local, |menu| {
                                 menu.action(
@@ -4639,6 +4670,7 @@ impl ProjectPanel {
             .collect();
         let hide_root = settings.hide_root && visible_worktrees.len() == 1;
         let hide_hidden = settings.hide_hidden;
+        let hide_meta = settings.hide_salesforce_meta_files;
 
         let visible_entries_task = cx.spawn_in(window, async move |this, cx| {
             let new_state = cx
@@ -4737,6 +4769,8 @@ impl ProjectPanel {
                             auto_folded_ancestors.clear();
                             if (!hide_gitignore || !entry.is_ignored)
                                 && (!hide_hidden || !entry.is_hidden)
+                                && !(hide_meta
+                                    && is_companion_meta_file(&worktree_snapshot, entry.entry))
                             {
                                 visible_worktree_entries.push(entry.to_owned());
                             }
@@ -7240,6 +7274,133 @@ impl ProjectPanel {
         dispatch_context
     }
 
+    fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let settings = ProjectPanelSettings::get_global(cx);
+        let (show_hidden, show_excluded, hide_meta, auto_scroll) = (
+            !settings.hide_hidden,
+            !settings.hide_gitignore,
+            settings.hide_salesforce_meta_files,
+            settings.auto_reveal_entries,
+        );
+        let fs = self.fs.clone();
+
+        h_flex()
+            .w_full()
+            .px_2()
+            .py_1()
+            .justify_between()
+            .child(
+                Label::new("Project")
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+            )
+            .child(
+                h_flex()
+                    .gap_0p5()
+                    .child(
+                        IconButton::new("select-opened-file", IconName::Crosshair)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text("Select Opened File"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.select_opened_file(window, cx);
+                            })),
+                    )
+                    .child(
+                        IconButton::new("collapse-all", IconName::ListCollapse)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text("Collapse All"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.collapse_all_entries(&CollapseAllEntries, window, cx);
+                            })),
+                    )
+                    .child(
+                        PopoverMenu::new("project-panel-options")
+                            .trigger(
+                                IconButton::new("project-panel-options-button", IconName::Ellipsis)
+                                    .icon_size(IconSize::Small)
+                                    .tooltip(Tooltip::text("Options")),
+                            )
+                            .anchor(Anchor::TopRight)
+                            .menu(move |window, cx| {
+                                let fs = fs.clone();
+                                Some(ContextMenu::build(window, cx, move |menu, _, _| {
+                                    let toggle = |menu: ContextMenu,
+                                                  label: &'static str,
+                                                  checked: bool,
+                                                  apply: fn(
+                                        &mut settings::ProjectPanelSettingsContent,
+                                    )| {
+                                        let fs = fs.clone();
+                                        menu.toggleable_entry(
+                                            label,
+                                            checked,
+                                            IconPosition::Start,
+                                            None,
+                                            move |_, cx| {
+                                                update_settings_file(
+                                                    fs.clone(),
+                                                    cx,
+                                                    move |content, _| {
+                                                        apply(
+                                                            content
+                                                                .project_panel
+                                                                .get_or_insert_default(),
+                                                        );
+                                                    },
+                                                );
+                                            },
+                                        )
+                                    };
+                                    let menu =
+                                        toggle(menu, "Show Hidden Files", show_hidden, |p| {
+                                            p.hide_hidden =
+                                                Some(p.hide_hidden.unwrap_or(false) ^ true);
+                                        });
+                                    let menu =
+                                        toggle(menu, "Show Excluded Files", show_excluded, |p| {
+                                            p.hide_gitignore =
+                                                Some(p.hide_gitignore.unwrap_or(false) ^ true);
+                                        });
+                                    let menu = toggle(
+                                        menu,
+                                        "Hide Salesforce Metadata Files",
+                                        hide_meta,
+                                        |p| {
+                                            p.hide_salesforce_meta_files = Some(
+                                                !p.hide_salesforce_meta_files.unwrap_or(false),
+                                            );
+                                        },
+                                    );
+                                    toggle(menu, "Auto-scroll from Source", auto_scroll, |p| {
+                                        p.auto_reveal_entries =
+                                            Some(!p.auto_reveal_entries.unwrap_or(false));
+                                    })
+                                }))
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn select_opened_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        let project = self.project.clone();
+        let Some(path) = workspace
+            .read(cx)
+            .active_item(cx)
+            .and_then(|item| item.project_path(cx))
+        else {
+            return;
+        };
+        let Some(entry_id) = project.read(cx).entry_for_path(&path, cx).map(|e| e.id) else {
+            return;
+        };
+        self.reveal_entry(project, entry_id, false, window, cx)
+            .log_err();
+    }
+
     fn reveal_entry(
         &mut self,
         project: Entity<Project>,
@@ -7523,6 +7684,7 @@ impl Render for ProjectPanel {
         }
 
         let has_worktree = !self.state.visible_entries.is_empty();
+        let header = self.render_header(cx);
         let project = self.project.read(cx);
         let panel_settings = ProjectPanelSettings::get_global(cx);
         let indent_size = panel_settings.indent_size;
@@ -7719,6 +7881,7 @@ impl Render for ProjectPanel {
                 .track_focus(&self.focus_handle(cx))
                 .child(
                     v_flex()
+                        .child(header)
                         .child(
                             uniform_list("entries", item_count, {
                                 cx.processor(|this, range: Range<usize>, window, cx| {
@@ -8420,3 +8583,88 @@ fn git_status_indicator(git_status: GitSummary) -> Option<(&'static str, Color)>
 #[cfg(test)]
 mod project_panel_tests;
 mod tests;
+
+fn is_companion_meta_file(snapshot: &worktree::Snapshot, entry: &worktree::Entry) -> bool {
+    if !entry.is_file() {
+        return false;
+    }
+    entry
+        .path
+        .as_unix_str()
+        .strip_suffix("-meta.xml")
+        .and_then(|source| RelPath::from_unix_str(source).ok())
+        .is_some_and(|source| snapshot.entry_for_path(source).is_some())
+}
+
+fn salesforce_new_entries(directory: &Path) -> Vec<(&'static str, Box<dyn Action>)> {
+    use zed_actions::salesforce::*;
+    let directory = directory.to_path_buf();
+    let mut entries: Vec<(&'static str, &'static str, Box<dyn Action>)> = vec![
+        (
+            "classes",
+            "Apex Class",
+            Box::new(NewApexClass {
+                directory: directory.clone(),
+            }),
+        ),
+        (
+            "classes",
+            "Apex Test Class",
+            Box::new(NewApexTestClass {
+                directory: directory.clone(),
+            }),
+        ),
+        (
+            "triggers",
+            "Apex Trigger",
+            Box::new(NewApexTrigger {
+                directory: directory.clone(),
+            }),
+        ),
+        (
+            "lwc",
+            "Lightning Web Component",
+            Box::new(NewLwc {
+                directory: directory.clone(),
+            }),
+        ),
+        (
+            "aura",
+            "Aura Component",
+            Box::new(NewAuraComponent {
+                directory: directory.clone(),
+            }),
+        ),
+        (
+            "pages",
+            "Visualforce Page",
+            Box::new(NewVisualforcePage {
+                directory: directory.clone(),
+            }),
+        ),
+        (
+            "components",
+            "Visualforce Component",
+            Box::new(NewVisualforceComponent {
+                directory: directory.clone(),
+            }),
+        ),
+        (
+            "staticresources",
+            "Static Resource",
+            Box::new(NewStaticResource {
+                directory: directory.clone(),
+            }),
+        ),
+    ];
+    let inside = |name: &str| {
+        directory
+            .components()
+            .any(|component| component.as_os_str() == name)
+    };
+    entries.sort_by_key(|(folder, ..)| !inside(folder));
+    entries
+        .into_iter()
+        .map(|(_, label, action)| (label, action))
+        .collect()
+}
