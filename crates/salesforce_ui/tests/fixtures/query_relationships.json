@@ -1,0 +1,92 @@
+{
+  "status": 0,
+  "result": {
+    "records": [
+      {
+        "attributes": {
+          "type": "Account",
+          "url": "/services/data/v68.0/sobjects/Account/001WU00002IWSxzYAH"
+        },
+        "Id": "001WU00002IWSxzYAH",
+        "Name": "Demo Account",
+        "Owner": {
+          "attributes": {
+            "type": "User",
+            "url": "/services/data/v68.0/sobjects/User/005WU00001AoBLNYA3"
+          },
+          "Name": "Andrii Pytel"
+        },
+        "Contacts": null
+      },
+      {
+        "attributes": {
+          "type": "Account",
+          "url": "/services/data/v68.0/sobjects/Account/001WU00002IWXSzYAP"
+        },
+        "Id": "001WU00002IWXSzYAP",
+        "Name": "Edge Communications",
+        "Owner": {
+          "attributes": {
+            "type": "User",
+            "url": "/services/data/v68.0/sobjects/User/005WU00001AoBLNYA3"
+          },
+          "Name": "Andrii Pytel"
+        },
+        "Contacts": {
+          "totalSize": 2,
+          "done": true,
+          "records": [
+            {
+              "attributes": {
+                "type": "Contact",
+                "url": "/services/data/v68.0/sobjects/Contact/003WU00001s6JefYAE"
+              },
+              "Id": "003WU00001s6JefYAE",
+              "LastName": "Gonzalez"
+            },
+            {
+              "attributes": {
+                "type": "Contact",
+                "url": "/services/data/v68.0/sobjects/Contact/003WU00001s6JegYAE"
+              },
+              "Id": "003WU00001s6JegYAE",
+              "LastName": "Forbes"
+            }
+          ]
+        }
+      },
+      {
+        "attributes": {
+          "type": "Account",
+          "url": "/services/data/v68.0/sobjects/Account/001WU00002IWXT0YAP"
+        },
+        "Id": "001WU00002IWXT0YAP",
+        "Name": "Burlington Textiles Corp of America",
+        "Owner": {
+          "attributes": {
+            "type": "User",
+            "url": "/services/data/v68.0/sobjects/User/005WU00001AoBLNYA3"
+          },
+          "Name": "Andrii Pytel"
+        },
+        "Contacts": {
+          "totalSize": 1,
+          "done": true,
+          "records": [
+            {
+              "attributes": {
+                "type": "Contact",
+                "url": "/services/data/v68.0/sobjects/Contact/003WU00001s6JehYAE"
+              },
+              "Id": "003WU00001s6JehYAE",
+              "LastName": "Rogers"
+            }
+          ]
+        }
+      }
+    ],
+    "totalSize": 3,
+    "done": true
+  },
+  "warnings": []
+}

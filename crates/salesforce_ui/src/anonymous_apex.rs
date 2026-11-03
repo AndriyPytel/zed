@@ -1,19 +1,19 @@
 use crate::apex_soap::{CATEGORIES, LEVELS, execute_anonymous};
 use crate::log_view::LogView;
-use crate::org::{Org, load_orgs};
+use crate::org_selector::{OrgSelector, OrgSelectorEvent};
+use crate::panel_kit::{splitter, tab_strip, working_directory};
 use crate::{RunAnonymousApex, ToggleAnonymousApex};
 use anyhow::Result;
 use editor::{Editor, EditorMode, MultiBuffer};
 use gpui::{
-    Action, App, AsyncWindowContext, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle,
+    Action, App, AsyncWindowContext, Context, Entity, EventEmitter, FocusHandle,
     Focusable, IntoElement, PathPromptOptions, Pixels, Render, Task, WeakEntity, Window, px,
 };
 use language::Buffer;
 use multi_buffer::MultiBufferOffset;
 use project::Project;
-use std::path::PathBuf;
 use ui::{
-    ButtonSize, ContextMenu, DropdownMenu, DropdownStyle, IconPosition, Tab, TabBar, TabPosition,
+    ButtonSize, ContextMenu, DropdownMenu, DropdownStyle, IconPosition,
     Tooltip, prelude::*,
 };
 use util::ResultExt;
@@ -43,15 +43,6 @@ fn preset_levels(preset: &str) -> [usize; CATEGORIES.len()] {
     levels
 }
 
-#[derive(Clone)]
-struct DraggedSplit;
-
-impl Render for DraggedSplit {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
-
 struct ApexTab {
     id: usize,
     title: String,
@@ -69,9 +60,8 @@ pub struct AnonymousApexPanel {
     tabs: Vec<ApexTab>,
     active: usize,
     next_id: usize,
-    orgs: Vec<Org>,
-    selected_org: Option<usize>,
-    org_menu: Entity<ContextMenu>,
+    org: Entity<OrgSelector>,
+    _org_subscription: gpui::Subscription,
     split: f32,
     focus_handle: FocusHandle,
 }
@@ -87,84 +77,30 @@ impl AnonymousApexPanel {
     }
 
     fn new(workspace: &Workspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let org_menu = ContextMenu::build(window, cx, |menu, _, _| menu);
+        let project = workspace.project().clone();
+        let org = cx.new(|cx| OrgSelector::new("apex-org", project, window, cx));
+        let org_subscription = cx.subscribe_in(&org, window, |this, _, event, window, cx| {
+            let OrgSelectorEvent::LoadFailed(message) = event;
+            this.set_all_logs(message, window, cx);
+        });
         let mut this = Self {
             project: workspace.project().clone(),
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
-            orgs: Vec::new(),
-            selected_org: None,
-            org_menu,
+            org,
+            _org_subscription: org_subscription,
             split: 0.45,
             focus_handle: cx.focus_handle(),
         };
         this.add_tab(window, cx);
-        this.reload_orgs(window, cx);
         this
-    }
-
-    fn working_directory(&self, cx: &App) -> PathBuf {
-        self.project
-            .read(cx)
-            .visible_worktrees(cx)
-            .next()
-            .map(|worktree| worktree.read(cx).abs_path().to_path_buf())
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .unwrap_or_default()
-    }
-
-    fn reload_orgs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.working_directory(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let listed = cx.background_spawn(async move { load_orgs(&cwd).await }).await;
-            this.update_in(cx, |this, window, cx| match listed {
-                Ok(list) => {
-                    this.orgs = list.orgs;
-                    this.selected_org = list.default;
-                    this.rebuild_org_menu(window, cx);
-                }
-                Err(error) => {
-                    let message = format!("Could not list orgs: {error}");
-                    this.set_all_logs(&message, window, cx);
-                }
-            })
-            .log_err();
-        })
-        .detach();
     }
 
     fn set_all_logs(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         for tab in &self.tabs {
             tab.log.update(cx, |log, cx| log.set_message(message, window, cx));
         }
-    }
-
-    fn rebuild_org_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        let selected = self.selected_org;
-        let orgs = self.orgs.clone();
-        self.org_menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
-            for (index, org) in orgs.iter().enumerate() {
-                let this = this.clone();
-                menu = menu.toggleable_entry(
-                    org.label(),
-                    selected == Some(index),
-                    IconPosition::Start,
-                    None,
-                    move |window, cx| {
-                        this.update(cx, |panel, cx| panel.select_org(index, window, cx)).ok();
-                    },
-                );
-            }
-            menu
-        });
-        cx.notify();
-    }
-
-    fn select_org(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected_org = Some(index);
-        self.rebuild_org_menu(window, cx);
     }
 
     fn add_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -294,10 +230,10 @@ impl AnonymousApexPanel {
     }
 
     fn run_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(org) = self.selected_org.and_then(|index| self.orgs.get(index)).cloned() else {
+        let Some(org) = self.org.read(cx).selected().cloned() else {
             return;
         };
-        let cwd = self.working_directory(cx);
+        let cwd = working_directory(&self.project, cx);
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
@@ -377,7 +313,7 @@ impl AnonymousApexPanel {
         };
         let text = tab.editor.read(cx).text(cx);
         let name = format!("{}.apex", tab.title);
-        let path = cx.prompt_for_new_path(&self.working_directory(cx), Some(&name));
+        let path = cx.prompt_for_new_path(&working_directory(&self.project, cx), Some(&name));
         cx.spawn_in(window, async move |_, cx| {
             let Some(path) = path.await.ok().and_then(|result| result.log_err().flatten()) else {
                 return;
@@ -389,37 +325,8 @@ impl AnonymousApexPanel {
         .detach();
     }
 
-    fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.tabs.len();
-        TabBar::new("anonymous-apex-tabs")
-            .children(self.tabs.iter().enumerate().map(|(index, tab)| {
-                let id = tab.id;
-                Tab::new(("anonymous-apex-tab", id))
-                    .position(if index == 0 {
-                        TabPosition::First
-                    } else if index + 1 == count {
-                        TabPosition::Last
-                    } else {
-                        TabPosition::Middle(index.cmp(&self.active))
-                    })
-                    .toggle_state(index == self.active)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.active = index;
-                        cx.notify();
-                    }))
-                    .child(Label::new(tab.title.clone()).size(LabelSize::Small))
-                    .end_slot(
-                        IconButton::new(("close-tab", id), IconName::Close)
-                            .icon_size(IconSize::XSmall)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.close_tab(id, window, cx)
-                            })),
-                    )
-            }))
-    }
-
     fn render_toolbar(&self, running: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let can_run = self.selected_org.is_some() && !running;
+        let can_run = self.org.read(cx).selected().is_some() && !running;
         v_flex()
             .w_8()
             .items_center()
@@ -481,20 +388,6 @@ impl AnonymousApexPanel {
             )
     }
 
-    fn render_org_row(&self) -> impl IntoElement {
-        let label = self
-            .selected_org
-            .and_then(|index| self.orgs.get(index))
-            .map(Org::label)
-            .unwrap_or_else(|| "<Select org>".to_string());
-        h_flex().w_full().px_2().py_1().child(
-            DropdownMenu::new("apex-org", label, self.org_menu.clone())
-                .style(DropdownStyle::Outlined)
-                .trigger_size(ButtonSize::Compact)
-                .full_width(true),
-        )
-    }
-
     fn render_levels_row(&self, tab: &ApexTab) -> impl IntoElement {
         h_flex()
             .flex_wrap()
@@ -532,41 +425,15 @@ impl AnonymousApexPanel {
     }
 
     fn render_split(&self, tab: &ApexTab, cx: &mut Context<Self>) -> impl IntoElement {
-        let border = cx.theme().colors().border;
-        h_flex()
-            .id("apex-split")
-            .flex_1()
-            .min_h_0()
-            .on_drag_move::<DraggedSplit>(cx.listener(
-                |this, event: &DragMoveEvent<DraggedSplit>, _, cx| {
-                    let bounds = event.bounds;
-                    this.split = ((event.event.position.x - bounds.left()) / bounds.size.width)
-                        .clamp(0.1, 0.9);
-                    cx.notify();
-                },
-            ))
-            .child(
-                div()
-                    .h_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .w(gpui::relative(self.split))
-                    .child(tab.editor.clone()),
-            )
-            .child(
-                div()
-                    .id("apex-split-handle")
-                    .w(px(4.))
-                    .h_full()
-                    .flex_none()
-                    .bg(border)
-                    .cursor_col_resize()
-                    .on_drag(DraggedSplit, |split, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.new(|_| split.clone())
-                    }),
-            )
-            .child(div().h_full().flex_1().min_w_0().child(tab.log.clone()))
+        splitter(
+            "apex-split",
+            self.split,
+            false,
+            tab.editor.clone(),
+            tab.log.clone(),
+            |this: &mut Self, ratio| this.split = ratio,
+            cx,
+        )
     }
 }
 
@@ -589,7 +456,7 @@ impl Render for AnonymousApexPanel {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(self.render_org_row())
+                        .child(self.org.clone())
                         .child(self.render_levels_row(tab))
                         .child(self.render_split(tab, cx)),
                 )
@@ -602,7 +469,18 @@ impl Render for AnonymousApexPanel {
                 this.run_active(window, cx)
             }))
             .bg(cx.theme().colors().panel_background)
-            .child(self.render_tab_bar(cx))
+            .child(tab_strip(
+                "anonymous-apex-tabs",
+                &self.tabs.iter().map(|tab| (tab.id, tab.title.clone())).collect::<Vec<_>>(),
+                self.active,
+                |this: &mut Self, index, _, cx| {
+                    this.active = index;
+                    cx.notify();
+                },
+                |this: &mut Self, id, window, cx| this.close_tab(id, window, cx),
+                |this: &mut Self, window, cx| this.add_tab(window, cx),
+                cx,
+            ))
             .children(tab_content)
     }
 }

@@ -1,0 +1,22 @@
+{
+  "status": 0,
+  "result": {
+    "searchRecords": [
+      {
+        "attributes": {
+          "type": "Account",
+          "url": "/services/data/v68.0/sobjects/Account/001WU00002IWXSzYAP"
+        },
+        "Id": "001WU00002IWXSzYAP",
+        "Name": "Edge Communications"
+      }
+    ],
+    "metadata": {
+      "status": {
+        "code": "WarnPermafrostFallback",
+        "message": "Your search is rebuilding due to inactivity. As a result, your query results are incomplete and unranked. Try again later."
+      }
+    }
+  },
+  "warnings": []
+}

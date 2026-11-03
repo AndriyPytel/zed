@@ -1,0 +1,341 @@
+use crate::org_selector::{OrgSelector, OrgSelectorEvent};
+use crate::panel_kit::{splitter, working_directory};
+use crate::query_result::QueryResult;
+use crate::results_table::{ResultsEvent, ResultsTable};
+use crate::log_view::LogView;
+use crate::sf::run_sf;
+use crate::ToggleLogAnalyzer;
+use anyhow::Result;
+use gpui::{
+    Action, App, AsyncWindowContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, Pixels, Render, Task, WeakEntity, Window, px,
+};
+use project::Project;
+use serde_json::Value;
+use ui::{Tooltip, prelude::*};
+use util::ResultExt;
+use workspace::{
+    Workspace,
+    dock::{DockPosition, Panel, PanelEvent},
+};
+
+const LIST_QUERY: &str = "SELECT Id, LogUser.Name, Application, Operation, StartTime, \
+LastModifiedDate, DurationMilliseconds, Status, LogLength FROM ApexLog \
+ORDER BY StartTime DESC LIMIT 200";
+
+const COLUMNS: [&str; 8] = [
+    "User",
+    "Application",
+    "Operation",
+    "Start Time",
+    "Last Modified",
+    "Duration",
+    "Status",
+    "Size (bytes)",
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApexLogRow {
+    pub id: String,
+    pub cells: [String; 8],
+}
+
+fn text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+pub fn parse_log_list(result: &Value) -> Vec<ApexLogRow> {
+    result["records"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|record| ApexLogRow {
+            id: text(&record["Id"]),
+            cells: [
+                text(&record["LogUser"]["Name"]),
+                text(&record["Application"]),
+                text(&record["Operation"]),
+                text(&record["StartTime"]),
+                text(&record["LastModifiedDate"]),
+                format!("{} ms", text(&record["DurationMilliseconds"])),
+                text(&record["Status"]),
+                text(&record["LogLength"]),
+            ],
+        })
+        .collect()
+}
+
+/// `sf apex get log -i` returns an array of `{log}` objects; a bare object is accepted too.
+pub fn parse_log_body(result: &Value) -> Option<String> {
+    let entry = result.get(0).unwrap_or(result);
+    entry["log"].as_str().map(str::to_string)
+}
+
+pub struct LogAnalyzerPanel {
+    project: Entity<Project>,
+    org: Entity<OrgSelector>,
+    _org_subscription: gpui::Subscription,
+    table: Entity<ResultsTable>,
+    _table_subscription: gpui::Subscription,
+    log: Entity<LogView>,
+    rows: Vec<ApexLogRow>,
+    split: f32,
+    list: Option<Task<()>>,
+    load: Option<Task<()>>,
+    focus_handle: FocusHandle,
+}
+
+impl LogAnalyzerPanel {
+    pub async fn load(
+        workspace: WeakEntity<Workspace>,
+        mut cx: AsyncWindowContext,
+    ) -> Result<Entity<Self>> {
+        workspace.update_in(&mut cx, |workspace, window, cx| {
+            cx.new(|cx| Self::new(workspace, window, cx))
+        })
+    }
+
+    fn new(workspace: &Workspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let project = workspace.project().clone();
+        let org = cx.new(|cx| OrgSelector::new("log-analyzer-org", project.clone(), window, cx));
+        let org_subscription = cx.subscribe_in(&org, window, |this, _, event, window, cx| {
+            let OrgSelectorEvent::LoadFailed(message) = event;
+            this.log.update(cx, |log, cx| log.set_message(message, window, cx));
+        });
+        let table = cx.new(|cx| ResultsTable::new(false, cx));
+        let table_subscription = cx.subscribe_in(&table, window, |this, _, event, window, cx| {
+            let ResultsEvent::RowSelected(row) = event;
+            this.open_log(*row, window, cx);
+        });
+        let log = cx.new(|cx| LogView::new(window, cx));
+        Self {
+            project,
+            org,
+            _org_subscription: org_subscription,
+            table,
+            _table_subscription: table_subscription,
+            log,
+            rows: Vec::new(),
+            split: 0.5,
+            list: None,
+            load: None,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(org) = self.org.read(cx).selected().cloned() else {
+            return;
+        };
+        let cwd = working_directory(&self.project, cx);
+        self.log.update(cx, |log, cx| log.set_message("Loading logs…", window, cx));
+        self.list = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    run_sf(
+                        &[
+                            "data",
+                            "query",
+                            "--use-tooling-api",
+                            "--query",
+                            LIST_QUERY,
+                            "--target-org",
+                            &org.username,
+                        ],
+                        &cwd,
+                    )
+                    .await
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.list = None;
+                match result {
+                    Ok(value) => {
+                        this.rows = parse_log_list(&value);
+                        let count = this.rows.len();
+                        let result = QueryResult {
+                            columns: COLUMNS.iter().map(|name| name.to_string()).collect(),
+                            rows: this.rows.iter().map(|row| row.cells.to_vec()).collect(),
+                            nodes: Vec::new(),
+                        };
+                        this.table.update(cx, |table, cx| table.set_result(result, cx));
+                        this.log.update(cx, |log, cx| {
+                            log.set_message(&format!("{count} logs"), window, cx)
+                        });
+                    }
+                    Err(error) => this.log.update(cx, |log, cx| {
+                        log.set_message(&format!("Error: {error}"), window, cx)
+                    }),
+                }
+            })
+            .log_err();
+        }));
+        cx.notify();
+    }
+
+    fn open_log(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(org), Some(entry)) = (self.org.read(cx).selected().cloned(), self.rows.get(row).cloned())
+        else {
+            return;
+        };
+        let cwd = working_directory(&self.project, cx);
+        let headline = format!("{} — {}", entry.cells[2], entry.cells[3]);
+        self.log.update(cx, |log, cx| log.set_message("Loading log…", window, cx));
+        self.load = Some(cx.spawn_in(window, async move |this, cx| {
+            let id = entry.id.clone();
+            let result = cx
+                .background_spawn(async move {
+                    run_sf(
+                        &["apex", "get", "log", "--log-id", &id, "--target-org", &org.username],
+                        &cwd,
+                    )
+                    .await
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.load = None;
+                this.log.update(cx, |log, cx| match result {
+                    Ok(value) => match parse_log_body(&value) {
+                        Some(body) => log.set_log(&headline, &body, window, cx),
+                        None => log.set_message("The log has no body", window, cx),
+                    },
+                    Err(error) => log.set_message(&format!("Error: {error}"), window, cx),
+                });
+            })
+            .log_err();
+        }));
+    }
+}
+
+impl EventEmitter<PanelEvent> for LogAnalyzerPanel {}
+
+impl Focusable for LogAnalyzerPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for LogAnalyzerPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let can_refresh = self.org.read(cx).selected().is_some() && self.list.is_none();
+        let toolbar = v_flex()
+            .w_8()
+            .items_center()
+            .py_1()
+            .gap_1()
+            .border_r_1()
+            .border_color(cx.theme().colors().border)
+            .child(
+                IconButton::new("log-refresh", IconName::ArrowCircle)
+                    .icon_size(IconSize::Small)
+                    .disabled(!can_refresh)
+                    .tooltip(Tooltip::text("Refresh"))
+                    .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+            );
+        h_flex()
+            .size_full()
+            .key_context("LogAnalyzer")
+            .track_focus(&self.focus_handle)
+            .bg(cx.theme().colors().panel_background)
+            .child(toolbar)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.org.clone())
+                    .child(splitter(
+                        "log-analyzer-split",
+                        self.split,
+                        false,
+                        self.table.clone(),
+                        self.log.clone(),
+                        |this: &mut Self, ratio| this.split = ratio,
+                        cx,
+                    )),
+            )
+    }
+}
+
+impl Panel for LogAnalyzerPanel {
+    fn persistent_name() -> &'static str {
+        "LogAnalyzerPanel"
+    }
+
+    fn panel_key() -> &'static str {
+        "LogAnalyzerPanel"
+    }
+
+    fn position(&self, _: &Window, _: &App) -> DockPosition {
+        DockPosition::Bottom
+    }
+
+    fn position_is_valid(&self, position: DockPosition) -> bool {
+        position == DockPosition::Bottom
+    }
+
+    fn set_position(&mut self, _: DockPosition, _: &mut Window, _: &mut Context<Self>) {}
+
+    fn default_size(&self, _: &Window, _: &App) -> Pixels {
+        px(360.)
+    }
+
+    fn icon(&self, _: &Window, _: &App) -> Option<IconName> {
+        Some(IconName::Table)
+    }
+
+    fn icon_tooltip(&self, _: &Window, _: &App) -> Option<&'static str> {
+        Some("Log Analyzer")
+    }
+
+    fn toggle_action(&self) -> Box<dyn Action> {
+        Box::new(ToggleLogAnalyzer)
+    }
+
+    fn activation_priority(&self) -> u32 {
+        22
+    }
+
+    fn activation_focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sf::parse_envelope;
+
+    fn fixture(name: &str) -> Value {
+        let bytes = std::fs::read(format!(
+            "{}/tests/fixtures/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        parse_envelope(&bytes, "").unwrap()
+    }
+
+    #[test]
+    fn list_rows_follow_the_column_order() {
+        let rows = parse_log_list(&fixture("apex_log_list"));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "07LWU00000AAAAA2A1");
+        assert_eq!(rows[0].cells[0], "Andrii Pytel");
+        assert_eq!(rows[0].cells[5], "1234 ms");
+        assert_eq!(rows[0].cells[7], "5678");
+        assert_eq!(rows[1].cells[0], "");
+        assert_eq!(rows[1].cells[6], "Assertion Failed");
+    }
+
+    #[test]
+    fn log_body_from_array_or_object() {
+        let body = parse_log_body(&fixture("apex_log_get")).unwrap();
+        assert!(body.contains("EXECUTION_STARTED"));
+        assert_eq!(parse_log_body(&serde_json::json!({"log": "x"})).as_deref(), Some("x"));
+        assert_eq!(parse_log_body(&serde_json::json!([])), None);
+    }
+}

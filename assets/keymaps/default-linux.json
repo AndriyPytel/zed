@@ -1713,4 +1713,16 @@
       "ctrl-enter": "salesforce::RunAnonymousApex",
     },
   },
+  {
+    "context": "SoqlQuery > Editor && mode == full",
+    "bindings": {
+      "ctrl-enter": "salesforce::RunSoqlQuery",
+    },
+  },
+  {
+    "context": "SalesforceResults",
+    "bindings": {
+      "ctrl-c": "salesforce::CopyCell",
+    },
+  },
 ]

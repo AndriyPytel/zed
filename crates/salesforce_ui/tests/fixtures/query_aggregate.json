@@ -1,0 +1,31 @@
+{
+  "status": 0,
+  "result": {
+    "records": [
+      {
+        "attributes": {
+          "type": "AggregateResult"
+        },
+        "Type": null,
+        "c": 3
+      },
+      {
+        "attributes": {
+          "type": "AggregateResult"
+        },
+        "Type": "Customer - Direct",
+        "c": 7
+      },
+      {
+        "attributes": {
+          "type": "AggregateResult"
+        },
+        "Type": "Customer - Channel",
+        "c": 4
+      }
+    ],
+    "totalSize": 3,
+    "done": true
+  },
+  "warnings": []
+}
