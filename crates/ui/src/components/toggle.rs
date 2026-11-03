@@ -172,8 +172,8 @@ impl Checkbox {
         }
 
         match self.style.clone() {
-            ToggleStyle::Ghost => cx.theme().colors().border,
-            ToggleStyle::ElevationBased(_) => cx.theme().colors().border,
+            ToggleStyle::Ghost => cx.theme().colors().icon_muted,
+            ToggleStyle::ElevationBased(_) => cx.theme().colors().icon_muted,
             ToggleStyle::Custom(color) => color.opacity(0.3),
         }
     }

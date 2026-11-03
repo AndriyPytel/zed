@@ -18,6 +18,7 @@ use ui::{
     ButtonSize, Checkbox, ContextMenu, DropdownMenu, DropdownStyle, IconPosition, ToggleState,
     Tooltip, prelude::*,
 };
+use project::Project;
 use util::ResultExt;
 use workspace::{ModalView, Workspace};
 
@@ -45,7 +46,10 @@ pub struct ScopeRequest {
 
 pub fn open(workspace: &mut Workspace, request: ScopeRequest, window: &mut Window, cx: &mut Context<Workspace>) {
     let weak = cx.entity().downgrade();
-    workspace.toggle_modal(window, cx, move |window, cx| ScopeModal::new(weak, request, window, cx));
+    let project = workspace.project().clone();
+    workspace.toggle_modal(window, cx, move |window, cx| {
+        ScopeModal::new(weak, project, request, window, cx)
+    });
 }
 
 pub fn start_job(
@@ -161,11 +165,13 @@ fn to_toggle(check: Check) -> ToggleState {
 }
 
 impl ScopeModal {
-    fn new(workspace: WeakEntity<Workspace>, request: ScopeRequest, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let project = workspace
-            .upgrade()
-            .map(|workspace| workspace.read(cx).project().clone())
-            .expect("workspace is alive while its modal opens");
+    fn new(
+        workspace: WeakEntity<Workspace>,
+        project: Entity<Project>,
+        request: ScopeRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let root = crate::panel_kit::working_directory(&project, cx);
         let org = cx.new(|cx| OrgSelector::new("sf-scope-org", project, window, cx));
         let org_subscription = cx.subscribe_in(&org, window, |this, _, event, _, cx| match event {
