@@ -1011,6 +1011,38 @@ pub mod salesforce {
         pub path: String,
     }
 
+    /// Deploys the selected project panel entries, or the current file.
+    #[derive(Clone, PartialEq, Debug, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce)]
+    #[serde(deny_unknown_fields)]
+    pub struct DeployContext;
+
+    /// Retrieves the selected project panel entries, or the current file.
+    #[derive(Clone, PartialEq, Debug, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce)]
+    #[serde(deny_unknown_fields)]
+    pub struct RetrieveContext;
+
+    /// Compares the current file with the server copy.
+    #[derive(Clone, PartialEq, Debug, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce)]
+    #[serde(deny_unknown_fields)]
+    pub struct CompareContext;
+
+    /// Deploys several files or folders: one file directly, more through the scope.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct DeployPaths {
+        pub paths: Vec<String>,
+    }
+
+    /// Retrieves several files or folders: one file after confirmation, more through the scope.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct RetrievePaths {
+        pub paths: Vec<String>,
+    }
+
     /// Opens the Salesforce retrieval scope for a file or folder.
     #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
     #[action(namespace = salesforce, no_json)]

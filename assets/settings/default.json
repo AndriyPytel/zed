@@ -2014,6 +2014,14 @@
     //   - "no": never allow data collection.
     "allow_data_collection": "default",
   },
+  // Settings specific to Salesforce
+  "salesforce": {
+    // Whether saving a file also deploys its component to the default org.
+    // May take 2 values:
+    // 1. off
+    // 2. file
+    "deploy_on_save": "off",
+  },
   // Settings specific to journaling
   "journal": {
     // The path of the directory where journal entries are stored

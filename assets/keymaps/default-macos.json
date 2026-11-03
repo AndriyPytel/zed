@@ -1819,4 +1819,18 @@
       "cmd-c": "salesforce::CopyCell",
     },
   },
+  {
+    "context": "Editor || ProjectPanel",
+    "bindings": {
+      "cmd-alt-d": "salesforce::DeployContext",
+      "cmd-alt-r": "salesforce::RetrieveContext",
+      "cmd-alt-shift-d": "salesforce::DeployModified",
+    },
+  },
+  {
+    "context": "Editor",
+    "bindings": {
+      "cmd-alt-c": "salesforce::CompareContext",
+    },
+  },
 ]

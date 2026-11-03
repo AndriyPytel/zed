@@ -30,7 +30,9 @@ pub use log_analyzer::LogAnalyzerPanel;
 pub use status_item::SalesforceStatusItem;
 pub use soql_panel::SoqlQueryPanel;
 
+use editor::{Editor, EditorEvent};
 use gpui::{App, Context, Window, actions};
+use settings::{DeployOnSave, RegisterSetting, Settings};
 use scope_modal::{Contents, Mode, ScopeRequest};
 use std::path::PathBuf;
 use transfer::Job;
@@ -70,7 +72,48 @@ actions!(
     ]
 );
 
+#[derive(Clone, Copy, PartialEq, RegisterSetting)]
+struct SalesforceSettings {
+    deploy_on_save: DeployOnSave,
+}
+
+impl Settings for SalesforceSettings {
+    fn from_settings(content: &settings::SettingsContent) -> Self {
+        let deploy_on_save = content.salesforce.as_ref().and_then(|salesforce| salesforce.deploy_on_save);
+        Self { deploy_on_save: deploy_on_save.unwrap_or_default() }
+    }
+}
+
 pub fn init(cx: &mut App) {
+    cx.observe_new(|_: &mut Editor, window, cx| {
+        let Some(window) = window else {
+            return;
+        };
+        cx.subscribe_in(&cx.entity(), window, |editor, _, event: &EditorEvent, window, cx| {
+            if !matches!(event, EditorEvent::Saved) || SalesforceSettings::get_global(cx).deploy_on_save != DeployOnSave::File {
+                return;
+            }
+            let Some(path) = editor.buffer().read(cx).as_singleton().and_then(|buffer| {
+                buffer.read(cx).file().and_then(|file| file.as_local()).map(|file| file.abs_path(cx))
+            }) else {
+                return;
+            };
+            if !zed_actions::salesforce::is_package_file(&path) {
+                return;
+            }
+            let Some(workspace) = editor.workspace() else {
+                return;
+            };
+            let workspace = workspace.downgrade();
+            window.defer(cx, move |window, cx| {
+                workspace
+                    .update(cx, |workspace, cx| scope_modal::deploy_saved_file(workspace, path, window, cx))
+                    .ok();
+            });
+        })
+        .detach();
+    })
+    .detach();
     cx.observe_new(|workspace: &mut Workspace, _, _| {
         workspace.register_action(|workspace, _: &ToggleAnonymousApex, window, cx| {
             workspace.toggle_panel_focus::<AnonymousApexPanel>(window, cx);
@@ -117,6 +160,27 @@ fn register_transfer_actions(workspace: &mut Workspace) {
     });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::RetrievePath, window, cx| {
         open_scope(workspace, Mode::Retrieve, Contents::Custom, vec![PathBuf::from(&action.path)], window, cx);
+    });
+    workspace.register_action(|workspace, _: &zed_actions::salesforce::DeployContext, window, cx| {
+        if let Some(path) = scope_modal::active_file_path(workspace, cx) {
+            scope_modal::deploy_paths(workspace, vec![path], window, cx);
+        }
+    });
+    workspace.register_action(|workspace, _: &zed_actions::salesforce::RetrieveContext, window, cx| {
+        if let Some(path) = scope_modal::active_file_path(workspace, cx) {
+            scope_modal::retrieve_paths(workspace, vec![path], window, cx);
+        }
+    });
+    workspace.register_action(|workspace, _: &zed_actions::salesforce::CompareContext, window, cx| {
+        if let Some(path) = scope_modal::active_file_path(workspace, cx) {
+            scope_modal::compare_with_server(workspace, path, window, cx);
+        }
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::DeployPaths, window, cx| {
+        scope_modal::deploy_paths(workspace, action.paths.iter().map(PathBuf::from).collect(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::RetrievePaths, window, cx| {
+        scope_modal::retrieve_paths(workspace, action.paths.iter().map(PathBuf::from).collect(), window, cx);
     });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::ComparePath, window, cx| {
         scope_modal::compare_with_server(workspace, PathBuf::from(&action.path), window, cx);

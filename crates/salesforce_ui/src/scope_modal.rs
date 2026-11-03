@@ -221,6 +221,71 @@ pub fn deploy_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window
     .detach();
 }
 
+pub fn active_file_path(workspace: &Workspace, cx: &App) -> Option<PathBuf> {
+    let project_path = workspace.active_item(cx)?.project_path(cx)?;
+    workspace.project().read(cx).absolute_path(&project_path, cx)
+}
+
+pub fn deploy_paths(workspace: &mut Workspace, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Workspace>) {
+    match paths.as_slice() {
+        [path] if path.is_file() => deploy_file(workspace, path.clone(), window, cx),
+        _ => open(workspace, ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths }, window, cx),
+    }
+}
+
+pub fn retrieve_paths(workspace: &mut Workspace, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Workspace>) {
+    match paths.as_slice() {
+        [path] if path.is_file() => retrieve_file(workspace, path.clone(), window, cx),
+        _ => open(workspace, ScopeRequest { mode: Mode::Retrieve, contents: Contents::Custom, paths }, window, cx),
+    }
+}
+
+struct DeployOnSaveToast;
+
+pub fn deploy_saved_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    let root = working_directory(workspace.project(), cx);
+    let weak = cx.entity().downgrade();
+    cx.spawn_in(window, async move |_, cx| {
+        let started = std::time::Instant::now();
+        let outcome = {
+            let root = root.clone();
+            cx.background_spawn(async move {
+                let (keys, username) = lookup_component(&root, path).await?;
+                let name = keys.first().map(|(_, name)| name.clone()).unwrap_or_default();
+                let job = Job::Deploy { keys, options: DeployOptions::default(), username };
+                anyhow::Ok((name, run_job(job, root).await))
+            })
+            .await
+        };
+        let id = NotificationId::unique::<DeployOnSaveToast>();
+        weak.update(cx, |workspace, cx| match outcome {
+            Ok((name, output)) if output.summary.as_ref().is_some_and(|summary| summary.success) => {
+                let message = format!("Deployed {name} ({:.1}s)", started.elapsed().as_secs_f32());
+                workspace.show_toast(Toast::new(id, message).autohide(), cx);
+            }
+            Ok((name, output)) => {
+                let problem = output
+                    .summary
+                    .as_ref()
+                    .map(|summary| summary.failures.clone())
+                    .filter(|failures| !failures.is_empty())
+                    .unwrap_or_else(|| "see output".to_string());
+                let text = output.text;
+                let opener = cx.entity().downgrade();
+                workspace.show_toast(
+                    Toast::new(id, format!("Deploy of {name} failed: {problem}")).on_click("Open output", move |window, cx| {
+                        show_output(&opener, "Salesforce: Deploy", text.clone(), window, cx);
+                    }),
+                    cx,
+                );
+            }
+            Err(error) => workspace.show_toast(Toast::new(id, error.to_string()), cx),
+        })
+        .log_err();
+    })
+    .detach();
+}
+
 pub fn retrieve_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
     let root = working_directory(workspace.project(), cx);
     let weak = cx.entity().downgrade();
@@ -985,8 +1050,9 @@ impl ScopeModal {
 }
 
 impl Render for ScopeModal {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.mode;
+        let tree_height = (self.rows.len().max(3) as f32 * 24. + 2.).min(f32::from(window.viewport_size().height) * 0.6);
         let (title, confirm_label) = match mode {
             Mode::Deploy => ("Select Deployment Scope", "Deploy"),
             Mode::Retrieve => ("Select Retrieval Scope", "Retrieve"),
@@ -1102,11 +1168,10 @@ impl Render for ScopeModal {
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .elevation_3(cx)
             .w(px(1100.))
-            .h(px(790.))
             .max_w(gpui::relative(0.95))
             .max_h(gpui::relative(0.9))
             .p_3()
-            .gap_2()
+            .gap_1()
             .child(Headline::new(title).size(HeadlineSize::Small))
             .child(labeled("Connection:", div().w(px(520.)).child(self.org.clone()).into_any_element()))
             .children((mode == Mode::Deploy).then(|| {
@@ -1167,7 +1232,7 @@ impl Render for ScopeModal {
             ))
             .child(options)
             .child(toolbar)
-            .child(div().flex_1().min_h_0().border_1().border_color(border).rounded_sm().child(tree))
+            .child(div().h(px(tree_height)).border_1().border_color(border).rounded_sm().child(tree))
             .child(
                 h_flex()
                     .gap_3()

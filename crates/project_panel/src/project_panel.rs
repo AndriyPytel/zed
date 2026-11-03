@@ -1175,6 +1175,10 @@ impl ProjectPanel {
                     .into_owned()
             });
 
+            let salesforce_paths = is_salesforce_worktree
+                .then(|| self.effective_absolute_paths(cx))
+                .filter(|paths| paths.len() > 1);
+
             let new_directory = is_salesforce_worktree.then(|| {
                 let dir = if is_dir {
                     entry.path.clone()
@@ -1263,15 +1267,27 @@ impl ProjectPanel {
                                 menu.separator()
                                     .action(
                                         "Deploy to Server…",
-                                        Box::new(zed_actions::salesforce::DeployPath {
-                                            path: path.clone(),
-                                        }),
+                                        match salesforce_paths.clone() {
+                                            Some(paths) => Box::new(
+                                                zed_actions::salesforce::DeployPaths { paths },
+                                            ),
+                                            None => Box::new(zed_actions::salesforce::DeployPath {
+                                                path: path.clone(),
+                                            }),
+                                        },
                                     )
                                     .action(
                                         "Retrieve from Server…",
-                                        Box::new(zed_actions::salesforce::RetrievePath {
-                                            path: path.clone(),
-                                        }),
+                                        match salesforce_paths.clone() {
+                                            Some(paths) => Box::new(
+                                                zed_actions::salesforce::RetrievePaths { paths },
+                                            ),
+                                            None => {
+                                                Box::new(zed_actions::salesforce::RetrievePath {
+                                                    path: path.clone(),
+                                                })
+                                            }
+                                        },
                                     )
                                     .action(
                                         "Delete from Server…",
@@ -4048,6 +4064,48 @@ impl ProjectPanel {
     fn duplicate(&mut self, _: &Duplicate, window: &mut Window, cx: &mut Context<Self>) {
         self.copy(&Copy {}, window, cx);
         self.paste(&Paste {}, window, cx);
+    }
+
+    fn effective_absolute_paths(&self, cx: &App) -> Vec<String> {
+        let project = self.project.read(cx);
+        self.effective_entries()
+            .into_iter()
+            .filter_map(|entry| {
+                let entry_path = project.path_for_entry(entry.entry_id, cx)?.path;
+                Some(
+                    project
+                        .worktree_for_id(entry.worktree_id, cx)?
+                        .read(cx)
+                        .absolutize(&entry_path)
+                        .to_string_lossy()
+                        .into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn deploy_context(
+        &mut self,
+        _: &zed_actions::salesforce::DeployContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = self.effective_absolute_paths(cx);
+        if !paths.is_empty() {
+            window.dispatch_action(Box::new(zed_actions::salesforce::DeployPaths { paths }), cx);
+        }
+    }
+
+    fn retrieve_context(
+        &mut self,
+        _: &zed_actions::salesforce::RetrieveContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = self.effective_absolute_paths(cx);
+        if !paths.is_empty() {
+            window.dispatch_action(Box::new(zed_actions::salesforce::RetrievePaths { paths }), cx);
+        }
     }
 
     fn copy_path(
@@ -7838,6 +7896,8 @@ impl Render for ProjectPanel {
                 .on_action(cx.listener(Self::open_svg_preview))
                 .on_action(cx.listener(Self::confirm))
                 .on_action(cx.listener(Self::cancel))
+                .on_action(cx.listener(Self::deploy_context))
+                .on_action(cx.listener(Self::retrieve_context))
                 .on_action(cx.listener(Self::copy_path))
                 .on_action(cx.listener(Self::copy_relative_path))
                 .on_action(cx.listener(Self::open_file_permalink))
