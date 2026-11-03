@@ -54,7 +54,9 @@ impl SoqlQueryPanel {
         let project = workspace.project().clone();
         let org = cx.new(|cx| OrgSelector::new("soql-org", project.clone(), window, cx));
         let org_subscription = cx.subscribe_in(&org, window, |this, _, event, _, cx| {
-            let OrgSelectorEvent::LoadFailed(message) = event;
+            let OrgSelectorEvent::LoadFailed(message) = event else {
+                return;
+            };
             for tab in &mut this.tabs {
                 tab.console = message.clone();
             }
@@ -259,6 +261,7 @@ impl Render for SoqlQueryPanel {
             h_flex()
                 .flex_1()
                 .min_h_0()
+                .items_stretch()
                 .child(self.render_toolbar(tab, cx))
                 .child(
                     v_flex()

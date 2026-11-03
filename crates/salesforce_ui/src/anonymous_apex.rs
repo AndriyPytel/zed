@@ -80,7 +80,9 @@ impl AnonymousApexPanel {
         let project = workspace.project().clone();
         let org = cx.new(|cx| OrgSelector::new("apex-org", project, window, cx));
         let org_subscription = cx.subscribe_in(&org, window, |this, _, event, window, cx| {
-            let OrgSelectorEvent::LoadFailed(message) = event;
+            let OrgSelectorEvent::LoadFailed(message) = event else {
+                return;
+            };
             this.set_all_logs(message, window, cx);
         });
         let mut this = Self {
@@ -451,6 +453,7 @@ impl Render for AnonymousApexPanel {
             h_flex()
                 .flex_1()
                 .min_h_0()
+                .items_stretch()
                 .child(self.render_toolbar(tab.run.is_some(), cx))
                 .child(
                     v_flex()

@@ -52,6 +52,7 @@ pub fn splitter<T: 'static>(
     container
         .id(id)
         .flex_1()
+        .items_stretch()
         .min_h_0()
         .min_w_0()
         .on_drag_move::<DraggedSplit>(cx.listener(

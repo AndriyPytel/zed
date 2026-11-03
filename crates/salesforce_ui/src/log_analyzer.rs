@@ -104,7 +104,9 @@ impl LogAnalyzerPanel {
         let project = workspace.project().clone();
         let org = cx.new(|cx| OrgSelector::new("log-analyzer-org", project.clone(), window, cx));
         let org_subscription = cx.subscribe_in(&org, window, |this, _, event, window, cx| {
-            let OrgSelectorEvent::LoadFailed(message) = event;
+            let OrgSelectorEvent::LoadFailed(message) = event else {
+                return;
+            };
             this.log.update(cx, |log, cx| log.set_message(message, window, cx));
         });
         let table = cx.new(|cx| ResultsTable::new(false, cx));
@@ -239,6 +241,7 @@ impl Render for LogAnalyzerPanel {
             );
         h_flex()
             .size_full()
+            .items_stretch()
             .key_context("LogAnalyzer")
             .track_focus(&self.focus_handle)
             .bg(cx.theme().colors().panel_background)
