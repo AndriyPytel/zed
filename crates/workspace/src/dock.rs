@@ -389,6 +389,7 @@ struct PanelEntry {
 
 pub struct PanelButtons {
     dock: Entity<Dock>,
+    vertical: bool,
     _settings_subscription: Subscription,
 }
 
@@ -1382,7 +1383,15 @@ impl PanelButtons {
         let settings_subscription = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
         Self {
             dock,
+            vertical: false,
             _settings_subscription: settings_subscription,
+        }
+    }
+
+    pub fn vertical(dock: Entity<Dock>, cx: &mut Context<Self>) -> Self {
+        Self {
+            vertical: true,
+            ..Self::new(dock, cx)
         }
     }
 }
@@ -1394,9 +1403,15 @@ impl Render for PanelButtons {
         let is_open = dock.is_open;
         let dock_position = dock.position;
 
-        let (menu_anchor, menu_attach) = match dock.position {
-            DockPosition::Left => (Anchor::BottomLeft, Anchor::TopLeft),
-            DockPosition::Bottom | DockPosition::Right => (Anchor::BottomRight, Anchor::TopRight),
+        let vertical = self.vertical;
+        let (menu_anchor, menu_attach) = match (vertical, dock.position) {
+            (false, DockPosition::Left) => (Anchor::BottomLeft, Anchor::TopLeft),
+            (false, DockPosition::Bottom | DockPosition::Right) => {
+                (Anchor::BottomRight, Anchor::TopRight)
+            }
+            (true, DockPosition::Left) => (Anchor::TopLeft, Anchor::TopRight),
+            (true, DockPosition::Right) => (Anchor::TopRight, Anchor::TopLeft),
+            (true, DockPosition::Bottom) => (Anchor::BottomLeft, Anchor::BottomRight),
         };
 
         let dock_entity = self.dock.clone();
@@ -1534,7 +1549,11 @@ impl Render for PanelButtons {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
-                                .icon_size(IconSize::Small)
+                                .icon_size(if vertical {
+                                    IconSize::Medium
+                                } else {
+                                    IconSize::Small
+                                })
                                 .toggle_state(is_active_button)
                                 .tab_index(0isize)
                                 .aria_label(icon_tooltip)
@@ -1563,23 +1582,35 @@ impl Render for PanelButtons {
             })
             .collect();
 
-        if dock_position == DockPosition::Right {
+        if !vertical && dock_position == DockPosition::Right {
             buttons.reverse();
         }
 
         let has_buttons = !buttons.is_empty();
 
-        h_flex()
-            .gap_1()
+        let divider = || {
+            if vertical {
+                Divider::horizontal().color(DividerColor::Border)
+            } else {
+                Divider::vertical().color(DividerColor::Border)
+            }
+        };
+        let container = if vertical {
+            v_flex().gap_1().py_1().items_center()
+        } else {
+            h_flex().gap_1()
+        };
+
+        container
             .when(
                 has_buttons
                     && (dock.position == DockPosition::Bottom
                         || dock.position == DockPosition::Right),
-                |this| this.child(Divider::vertical().color(DividerColor::Border)),
+                |this| this.child(divider()),
             )
             .children(buttons)
             .when(has_buttons && dock.position == DockPosition::Left, |this| {
-                this.child(Divider::vertical().color(DividerColor::Border))
+                this.child(divider())
             })
     }
 }

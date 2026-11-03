@@ -1594,6 +1594,9 @@ pub struct Workspace {
     last_active_center_pane: Option<WeakEntity<Pane>>,
     last_active_view_id: Option<proto::ViewId>,
     status_bar: Entity<StatusBar>,
+    left_dock_buttons: Entity<PanelButtons>,
+    bottom_dock_buttons: Entity<PanelButtons>,
+    right_dock_buttons: Entity<PanelButtons>,
     pub(crate) modal_layer: Entity<ModalLayer>,
     toast_layer: Entity<ToastLayer>,
     titlebar_item: Option<AnyView>,
@@ -1971,9 +1974,9 @@ impl Workspace {
         let left_dock = Dock::new(DockPosition::Left, modal_layer.clone(), window, cx);
         let bottom_dock = Dock::new(DockPosition::Bottom, modal_layer.clone(), window, cx);
         let right_dock = Dock::new(DockPosition::Right, modal_layer.clone(), window, cx);
-        let left_dock_buttons = cx.new(|cx| PanelButtons::new(left_dock.clone(), cx));
-        let bottom_dock_buttons = cx.new(|cx| PanelButtons::new(bottom_dock.clone(), cx));
-        let right_dock_buttons = cx.new(|cx| PanelButtons::new(right_dock.clone(), cx));
+        let left_dock_buttons = cx.new(|cx| PanelButtons::vertical(left_dock.clone(), cx));
+        let bottom_dock_buttons = cx.new(|cx| PanelButtons::vertical(bottom_dock.clone(), cx));
+        let right_dock_buttons = cx.new(|cx| PanelButtons::vertical(right_dock.clone(), cx));
         let multi_workspace = window
             .root::<MultiWorkspace>()
             .flatten()
@@ -1981,9 +1984,6 @@ impl Workspace {
         let status_bar = cx.new(|cx| {
             let mut status_bar =
                 StatusBar::new(&center_pane.clone(), multi_workspace.clone(), window, cx);
-            status_bar.add_left_item(left_dock_buttons, window, cx);
-            status_bar.add_right_item(right_dock_buttons, window, cx);
-            status_bar.add_right_item(bottom_dock_buttons, window, cx);
             status_bar
         });
 
@@ -2099,6 +2099,9 @@ impl Workspace {
             last_active_center_pane: Some(center_pane.downgrade()),
             last_active_view_id: None,
             status_bar,
+            left_dock_buttons,
+            bottom_dock_buttons,
+            right_dock_buttons,
             modal_layer,
             toast_layer,
             titlebar_item: None,
@@ -9779,8 +9782,27 @@ impl Render for Workspace {
                                     },
                                 ))
                             })
-                            .child({
-                                match bottom_dock_layout {
+                            .child(
+                                h_flex()
+                                    .size_full()
+                                    .child(
+                                        v_flex()
+                                            .h_full()
+                                            .w(px(40.))
+                                            .flex_none()
+                                            .justify_between()
+                                            .bg(cx.theme().colors().status_bar_background)
+                                            .child(self.left_dock_buttons.clone())
+                                            .child(self.bottom_dock_buttons.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h_full()
+                                            .child({
+                                                match bottom_dock_layout {
                                     BottomDockLayout::Full => div()
                                         .flex()
                                         .flex_col()
@@ -10020,10 +10042,10 @@ impl Render for Workspace {
                                             cx,
                                         )),
                                 }
-                            })
-                            .children(self.zoomed.as_ref().and_then(|view| {
-                                let zoomed_view = view.upgrade()?;
-                                let zoomed_element = match zoomed_paddings {
+                                            })
+                                            .children(self.zoomed.as_ref().and_then(|view| {
+                                                let zoomed_view = view.upgrade()?;
+                                                let zoomed_element = match zoomed_paddings {
                                     (None, None) => zoomed_view.into_any_element(),
                                     (left, right) => h_flex()
                                         .size_full()
@@ -10047,29 +10069,49 @@ impl Render for Workspace {
                                         })
                                         .into_any_element(),
                                 };
-                                let overlay = div()
-                                    .occlude()
-                                    .absolute()
-                                    .overflow_hidden()
-                                    .border_color(colors.border)
-                                    .bg(colors.background)
-                                    .child(zoomed_element)
-                                    .inset_0()
-                                    .shadow_lg();
+                                                let overlay = div()
+                                                    .occlude()
+                                                    .absolute()
+                                                    .overflow_hidden()
+                                                    .border_color(colors.border)
+                                                    .bg(colors.background)
+                                                    .child(zoomed_element)
+                                                    .inset_0()
+                                                    .shadow_lg();
 
-                                if !WorkspaceSettings::get_global(cx).zoomed_padding {
-                                    return Some(overlay);
-                                }
+                                                if !WorkspaceSettings::get_global(cx).zoomed_padding
+                                                {
+                                                    return Some(overlay);
+                                                }
 
-                                Some(match self.zoomed_position {
-                                    Some(DockPosition::Left) => overlay.right_2().border_r_1(),
-                                    Some(DockPosition::Right) => overlay.left_2().border_l_1(),
-                                    Some(DockPosition::Bottom) => overlay.top_2().border_t_1(),
-                                    None => {
-                                        overlay.top_2().bottom_2().left_2().right_2().border_1()
-                                    }
-                                })
-                            }))
+                                                Some(match self.zoomed_position {
+                                                    Some(DockPosition::Left) => {
+                                                        overlay.right_2().border_r_1()
+                                                    }
+                                                    Some(DockPosition::Right) => {
+                                                        overlay.left_2().border_l_1()
+                                                    }
+                                                    Some(DockPosition::Bottom) => {
+                                                        overlay.top_2().border_t_1()
+                                                    }
+                                                    None => overlay
+                                                        .top_2()
+                                                        .bottom_2()
+                                                        .left_2()
+                                                        .right_2()
+                                                        .border_1(),
+                                                })
+                                            })),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .h_full()
+                                            .w(px(40.))
+                                            .flex_none()
+                                            .bg(cx.theme().colors().status_bar_background)
+                                            .child(self.right_dock_buttons.clone()),
+                                    ),
+                            )
                             .children(self.render_notifications(window, cx)),
                     )
                     .when(self.status_bar_visible(cx), |parent| {
