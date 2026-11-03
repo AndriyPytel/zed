@@ -2,7 +2,10 @@ mod anonymous_apex;
 pub mod apex_soap;
 mod deployments;
 pub mod inventory;
+pub mod levels;
 pub mod log_analyzer;
+pub mod logging;
+pub mod logging_modal;
 pub mod log_parser;
 pub mod log_view;
 pub mod org;
@@ -60,7 +63,9 @@ actions!(
         /// Deploys the changes tracked by the default org.
         PushMetadata,
         /// Retrieves the changes tracked by the default org.
-        PullMetadata
+        PullMetadata,
+        /// Opens the debug level and trace flag editor for the default org.
+        ConfigureLogging
     ]
 );
 
@@ -74,6 +79,9 @@ pub fn init(cx: &mut App) {
         });
         workspace.register_action(|workspace, _: &ToggleLogAnalyzer, window, cx| {
             workspace.toggle_panel_focus::<LogAnalyzerPanel>(window, cx);
+        });
+        workspace.register_action(|workspace, _: &ConfigureLogging, window, cx| {
+            logging_modal::open(workspace, None, window, cx);
         });
         register_transfer_actions(workspace);
     })

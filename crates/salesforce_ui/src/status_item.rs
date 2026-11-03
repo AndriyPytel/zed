@@ -130,7 +130,9 @@ impl SalesforceStatusItem {
                 submenu
             });
             let weak = this.clone();
-            menu.separator().entry("Refresh", None, move |window, cx| {
+            menu.separator()
+                .action("Configure Logging…", Box::new(crate::ConfigureLogging))
+                .entry("Refresh", None, move |window, cx| {
                 weak.update(cx, |this, cx| this.reload(window, cx)).ok();
             })
         });

@@ -1,8 +1,9 @@
-use crate::apex_soap::{CATEGORIES, LEVELS, execute_anonymous};
+use crate::apex_soap::execute_anonymous;
+use crate::levels::{Layout, LevelsRow, preset_levels};
 use crate::org::{OrgBroadcast, org_broadcast};
 use crate::log_view::{LogEvent, LogView};
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
-use crate::panel_kit::{splitter, tab_strip, working_directory};
+use crate::panel_kit::{TabActions, TabRename, splitter, tab_strip, working_directory};
 use crate::{RunAnonymousApex, ToggleAnonymousApex};
 use anyhow::Result;
 use editor::{Editor, EditorMode, MultiBuffer};
@@ -13,46 +14,19 @@ use gpui::{
 use language::Buffer;
 use multi_buffer::MultiBufferOffset;
 use project::Project;
-use ui::{
-    ButtonSize, ContextMenu, DropdownMenu, DropdownStyle, IconPosition,
-    Tooltip, prelude::*,
-};
+use ui::{Tooltip, prelude::*};
 use util::ResultExt;
 use workspace::{
     Workspace,
     dock::{DockPosition, Panel, PanelEvent},
 };
 
-const PRESETS: [&str; 2] = ["Default", "Debug only"];
-
-fn preset_levels(preset: &str) -> [usize; CATEGORIES.len()] {
-    let level = |name: &str| LEVELS.iter().position(|l| *l == name).unwrap_or(0);
-    let mut levels = [level("INFO"); CATEGORIES.len()];
-    let set = |levels: &mut [usize; CATEGORIES.len()], label: &str, value: usize| {
-        if let Some(index) = CATEGORIES.iter().position(|(l, _)| *l == label) {
-            levels[index] = value;
-        }
-    };
-    set(&mut levels, "System", level("DEBUG"));
-    if preset == "Debug only" {
-        levels = [level("NONE"); CATEGORIES.len()];
-        set(&mut levels, "Apex Code", level("FINEST"));
-        set(&mut levels, "System", level("DEBUG"));
-    } else {
-        set(&mut levels, "Apex Code", level("DEBUG"));
-    }
-    levels
-}
-
 struct ApexTab {
     id: usize,
     title: String,
     editor: Entity<Editor>,
     log: Entity<LogView>,
-    levels: [usize; CATEGORIES.len()],
-    preset: String,
-    level_menus: Vec<Entity<ContextMenu>>,
-    preset_menu: Entity<ContextMenu>,
+    levels: Entity<LevelsRow>,
     run: Option<Task<()>>,
     _links: gpui::Subscription,
 }
@@ -62,6 +36,7 @@ pub struct AnonymousApexPanel {
     tabs: Vec<ApexTab>,
     active: usize,
     next_id: usize,
+    renaming: Option<TabRename>,
     org: Entity<OrgSelector>,
     _org_subscription: gpui::Subscription,
     split: f32,
@@ -92,6 +67,7 @@ impl AnonymousApexPanel {
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
+            renaming: None,
             org,
             _org_subscription: org_subscription,
             split: 0.45,
@@ -137,22 +113,17 @@ impl AnonymousApexPanel {
             let LogEvent::OpenId(id) = event;
             crate::open_org::open_record(&this.org, &this.project, id, cx);
         });
-        let preset = PRESETS[0].to_string();
-        let preset_menu = ContextMenu::build(window, cx, |menu, _, _| menu);
+        let levels = cx.new(|cx| LevelsRow::new(id, Layout::Wrapped, preset_levels("Default"), window, cx));
         self.tabs.push(ApexTab {
             id,
             title: format!("Anonymous Apex {id}"),
             editor,
             log,
-            levels: preset_levels(&preset),
-            preset,
-            level_menus: Vec::new(),
-            preset_menu,
+            levels,
             run: None,
             _links: links,
         });
         self.active = self.tabs.len() - 1;
-        self.rebuild_tab_menus(id, window, cx);
         cx.notify();
     }
 
@@ -165,77 +136,31 @@ impl AnonymousApexPanel {
         cx.notify();
     }
 
-    fn tab_mut(&mut self, id: usize) -> Option<&mut ApexTab> {
-        self.tabs.iter_mut().find(|tab| tab.id == id)
+    fn start_rename(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) {
+            self.renaming = Some(TabRename::new(id, &tab.title, Self::finish_rename, window, cx));
+            cx.notify();
+        }
     }
 
-    fn rebuild_tab_menus(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let panel = cx.entity().downgrade();
-        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+    fn finish_rename(&mut self, apply: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.renaming.take() else {
             return;
         };
-        let levels = tab.levels;
-        let level_menus = (0..CATEGORIES.len())
-            .map(|category| {
-                let panel = panel.clone();
-                ContextMenu::build(window, cx, move |mut menu, _, _| {
-                    for (level, name) in LEVELS.iter().enumerate() {
-                        let panel = panel.clone();
-                        menu = menu.toggleable_entry(
-                            *name,
-                            levels[category] == level,
-                            IconPosition::Start,
-                            None,
-                            move |window, cx| {
-                                panel
-                                    .update(cx, |panel, cx| {
-                                        panel.set_level(id, category, level, window, cx)
-                                    })
-                                    .ok();
-                            },
-                        );
-                    }
-                    menu
-                })
-            })
-            .collect();
-        let current_preset = tab.preset.clone();
-        let preset_menu = ContextMenu::build(window, cx, move |mut menu, _, _| {
-            for preset in PRESETS {
-                let panel = panel.clone();
-                menu = menu.toggleable_entry(
-                    preset,
-                    current_preset == preset,
-                    IconPosition::Start,
-                    None,
-                    move |window, cx| {
-                        panel.update(cx, |panel, cx| panel.set_preset(id, preset, window, cx)).ok();
-                    },
-                );
+        let title = rename.text(cx);
+        if apply && !title.is_empty() {
+            if let Some(tab) = self.tab_mut(rename.id) {
+                tab.title = title;
             }
-            menu
-        });
-        if let Some(tab) = self.tab_mut(id) {
-            tab.level_menus = level_menus;
-            tab.preset_menu = preset_menu;
+        }
+        if let Some(tab) = self.tabs.get(self.active) {
+            tab.editor.focus_handle(cx).focus(window, cx);
         }
         cx.notify();
     }
 
-    fn set_level(&mut self, id: usize, category: usize, level: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tab_mut(id) {
-            tab.levels[category] = level;
-            tab.preset = "Custom".to_string();
-        }
-        self.rebuild_tab_menus(id, window, cx);
-    }
-
-    fn set_preset(&mut self, id: usize, preset: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tab_mut(id) {
-            tab.levels = preset_levels(preset);
-            tab.preset = preset.to_string();
-        }
-        self.rebuild_tab_menus(id, window, cx);
+    fn tab_mut(&mut self, id: usize) -> Option<&mut ApexTab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
     }
 
     fn run_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -261,7 +186,7 @@ impl AnonymousApexPanel {
             return;
         }
         let id = tab.id;
-        let levels = tab.levels;
+        let levels = tab.levels.read(cx).levels();
         let log = tab.log.clone();
         log.update(cx, |log, cx| log.set_message("Running…", window, cx));
         tab.run = Some(cx.spawn_in(window, async move |this, cx| {
@@ -359,22 +284,6 @@ impl AnonymousApexPanel {
                     .tooltip(Tooltip::text("Debug is not supported")),
             )
             .child(
-                IconButton::new("apex-add", IconName::Plus)
-                    .icon_size(IconSize::Small)
-                    .tooltip(Tooltip::text("New Anonymous Apex"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add_tab(window, cx))),
-            )
-            .child(
-                IconButton::new("apex-remove", IconName::Dash)
-                    .icon_size(IconSize::Small)
-                    .tooltip(Tooltip::text("Close Anonymous Apex"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(id) = this.tabs.get(this.active).map(|tab| tab.id) {
-                            this.close_tab(id, window, cx);
-                        }
-                    })),
-            )
-            .child(
                 IconButton::new("apex-open", IconName::FolderOpen)
                     .icon_size(IconSize::Small)
                     .tooltip(Tooltip::text("Open File"))
@@ -396,42 +305,6 @@ impl AnonymousApexPanel {
                         }
                     })),
             )
-    }
-
-    fn render_levels_row(&self, tab: &ApexTab) -> impl IntoElement {
-        h_flex()
-            .flex_wrap()
-            .gap_x_3()
-            .gap_y_1()
-            .px_2()
-            .pb_1()
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(Label::new("Preset").size(LabelSize::XSmall).color(Color::Muted))
-                    .child(
-                        DropdownMenu::new(("apex-preset", tab.id), tab.preset.clone(), tab.preset_menu.clone())
-                            .style(DropdownStyle::Outlined)
-                            .trigger_size(ButtonSize::Compact),
-                    ),
-            )
-            .children(CATEGORIES.iter().enumerate().filter_map(|(index, (label, _))| {
-                let menu = tab.level_menus.get(index)?.clone();
-                Some(
-                    h_flex()
-                        .gap_1()
-                        .child(Label::new(*label).size(LabelSize::XSmall).color(Color::Muted))
-                        .child(
-                            DropdownMenu::new(
-                                ("apex-level", tab.id * 100 + index),
-                                LEVELS[tab.levels[index]],
-                                menu,
-                            )
-                            .style(DropdownStyle::Outlined)
-                            .trigger_size(ButtonSize::Compact),
-                        ),
-                )
-            }))
     }
 
     fn render_split(&self, tab: &ApexTab, cx: &mut Context<Self>) -> impl IntoElement {
@@ -468,7 +341,7 @@ impl Render for AnonymousApexPanel {
                         .flex_1()
                         .min_w_0()
                         .child(self.org.clone())
-                        .child(self.render_levels_row(tab))
+                        .child(tab.levels.clone())
                         .child(self.render_split(tab, cx)),
                 )
         });
@@ -484,12 +357,17 @@ impl Render for AnonymousApexPanel {
                 "anonymous-apex-tabs",
                 &self.tabs.iter().map(|tab| (tab.id, tab.title.clone())).collect::<Vec<_>>(),
                 self.active,
-                |this: &mut Self, index, _, cx| {
-                    this.active = index;
-                    cx.notify();
+                self.renaming.as_ref(),
+                TabActions {
+                    select: |this: &mut Self, index, _, cx| {
+                        this.active = index;
+                        cx.notify();
+                    },
+                    close: |this: &mut Self, id, window, cx| this.close_tab(id, window, cx),
+                    add: |this: &mut Self, window, cx| this.add_tab(window, cx),
+                    start_rename: |this: &mut Self, id, window, cx| this.start_rename(id, window, cx),
+                    finish_rename: Self::finish_rename,
                 },
-                |this: &mut Self, id, window, cx| this.close_tab(id, window, cx),
-                |this: &mut Self, window, cx| this.add_tab(window, cx),
                 cx,
             ))
             .children(tab_content)

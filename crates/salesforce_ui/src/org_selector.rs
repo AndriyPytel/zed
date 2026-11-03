@@ -56,6 +56,20 @@ impl OrgSelector {
         self.selected.and_then(|index| self.orgs.get(index))
     }
 
+    pub fn select(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self
+            .orgs
+            .iter()
+            .position(|org| org.username == name || org.alias.as_deref() == Some(name))
+        else {
+            return false;
+        };
+        self.selected = Some(index);
+        self.rebuild_menu(window, cx);
+        cx.emit(OrgSelectorEvent::Changed);
+        true
+    }
+
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cwd = working_directory(&self.project, cx);
         cx.spawn_in(window, async move |this, cx| {

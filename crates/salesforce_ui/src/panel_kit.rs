@@ -1,9 +1,11 @@
-use editor::Editor;
-use gpui::{App, Context, DragMoveEvent, Entity, IntoElement, Render, Window, px};
+use editor::{Editor, EditorEvent};
+use gpui::{
+    App, ClickEvent, Context, DragMoveEvent, Entity, Focusable, IntoElement, Render, Subscription, Window, px,
+};
 use language::language_settings::SoftWrap;
 use project::Project;
 use std::path::PathBuf;
-use ui::{IconButton, Tab, TabBar, TabPosition, Tooltip, prelude::*};
+use ui::{ContextMenu, IconButton, Tab, TabBar, TabPosition, Tooltip, prelude::*, right_click_menu};
 
 pub fn working_directory(project: &gpui::Entity<Project>, cx: &App) -> PathBuf {
     project
@@ -77,21 +79,87 @@ pub fn splitter<T: 'static>(
 
 type TabAction<T> = fn(&mut T, usize, &mut Window, &mut Context<T>);
 
-/// Inner tab strip. `select` receives the tab index, `close` the tab id; `add` makes the trailing "+".
+pub struct TabActions<T> {
+    pub select: TabAction<T>,
+    pub close: TabAction<T>,
+    pub add: fn(&mut T, &mut Window, &mut Context<T>),
+    pub start_rename: TabAction<T>,
+    pub finish_rename: fn(&mut T, bool, &mut Window, &mut Context<T>),
+}
+
+impl<T> Clone for TabActions<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for TabActions<T> {}
+
+/// The inline title editor of the tab being renamed; losing focus commits like Enter does.
+pub struct TabRename {
+    pub id: usize,
+    pub editor: Entity<Editor>,
+    _blur: Subscription,
+}
+
+impl TabRename {
+    pub fn new<T: 'static>(
+        id: usize,
+        title: &str,
+        finish: fn(&mut T, bool, &mut Window, &mut Context<T>),
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> Self {
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::single_line(window, cx);
+            editor.set_text(title, window, cx);
+            editor.select_all(&editor::actions::SelectAll, window, cx);
+            editor
+        });
+        window.focus(&editor.focus_handle(cx), cx);
+        let blur = cx.subscribe_in(&editor, window, move |this, _, event: &EditorEvent, window, cx| {
+            if matches!(event, EditorEvent::Blurred) {
+                finish(this, true, window, cx);
+            }
+        });
+        Self { id, editor, _blur: blur }
+    }
+
+    pub fn text(&self, cx: &App) -> String {
+        self.editor.read(cx).text(cx).trim().to_string()
+    }
+}
+
+/// Inner tab strip. Double-click or the context menu renames a tab, Enter/Esc finish it; the trailing "+" adds one.
 pub fn tab_strip<T: 'static>(
     prefix: &'static str,
     tabs: &[(usize, String)],
     active: usize,
-    select: TabAction<T>,
-    close: TabAction<T>,
-    add: fn(&mut T, &mut Window, &mut Context<T>),
+    renaming: Option<&TabRename>,
+    actions: TabActions<T>,
     cx: &mut Context<T>,
 ) -> impl IntoElement {
     let count = tabs.len();
+    let TabActions { select, close, add, start_rename, finish_rename } = actions;
+    let weak = cx.weak_entity();
     TabBar::new(prefix)
         .children(tabs.iter().enumerate().map(|(index, (id, title))| {
             let id = *id;
-            Tab::new((prefix, id))
+            let label = match renaming.filter(|rename| rename.id == id) {
+                Some(rename) => div()
+                    .w(px(140.))
+                    .key_context("SalesforceTabRename")
+                    .on_action(cx.listener(move |this, _: &menu::Confirm, window, cx| {
+                        finish_rename(this, true, window, cx)
+                    }))
+                    .on_action(cx.listener(move |this, _: &menu::Cancel, window, cx| {
+                        finish_rename(this, false, window, cx)
+                    }))
+                    .child(rename.editor.clone())
+                    .into_any_element(),
+                None => Label::new(title.clone()).size(LabelSize::Small).into_any_element(),
+            };
+            let tab = Tab::new((prefix, id))
                 .position(if index == 0 {
                     TabPosition::First
                 } else if index + 1 == count {
@@ -100,15 +168,36 @@ pub fn tab_strip<T: 'static>(
                     TabPosition::Middle(index.cmp(&active))
                 })
                 .toggle_state(index == active)
-                .on_click(cx.listener(move |this, _, window, cx| select(this, index, window, cx)))
-                .child(Label::new(title.clone()).size(LabelSize::Small))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    if event.click_count() == 2 {
+                        start_rename(this, id, window, cx);
+                    } else {
+                        select(this, index, window, cx);
+                    }
+                }))
+                .child(label)
                 .end_slot(
                     IconButton::new((prefix, id + 100_000), IconName::Close)
                         .icon_size(IconSize::XSmall)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             close(this, id, window, cx)
                         })),
-                )
+                );
+            let weak = weak.clone();
+            right_click_menu((prefix, id + 200_000))
+                .trigger(move |_, _, _| tab)
+                .menu(move |window, cx| {
+                    let rename_weak = weak.clone();
+                    let close_weak = weak.clone();
+                    ContextMenu::build(window, cx, move |menu, _, _| {
+                        menu.entry("Rename", None, move |window, cx| {
+                            rename_weak.update(cx, |this, cx| start_rename(this, id, window, cx)).ok();
+                        })
+                        .entry("Close", None, move |window, cx| {
+                            close_weak.update(cx, |this, cx| close(this, id, window, cx)).ok();
+                        })
+                    })
+                })
         }))
         .end_child(
             IconButton::new((prefix, usize::MAX), IconName::Plus)

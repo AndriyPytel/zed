@@ -1,10 +1,12 @@
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
-use crate::panel_kit::{splitter, working_directory};
+use crate::logging;
+use crate::panel_kit::{short_error, splitter, working_directory};
 use crate::query_result::QueryResult;
 use crate::results_table::{ResultsEvent, ResultsTable};
 use crate::org::{OrgBroadcast, org_broadcast};
 use crate::log_view::{LogEvent, LogView};
 use crate::sf::run_sf;
+use crate::levels::{Layout, LevelsChanged, LevelsRow, preset_levels};
 use crate::ToggleLogAnalyzer;
 use anyhow::Result;
 use gpui::{
@@ -13,7 +15,8 @@ use gpui::{
 };
 use project::Project;
 use serde_json::Value;
-use ui::{Tooltip, prelude::*};
+use std::time::Duration;
+use ui::{Checkbox, ToggleState, Tooltip, prelude::*};
 use util::ResultExt;
 use workspace::{
     Workspace,
@@ -86,6 +89,12 @@ pub struct LogAnalyzerPanel {
     log: Entity<LogView>,
     _log_subscription: gpui::Subscription,
     _logs_subscription: gpui::Subscription,
+    workspace: WeakEntity<Workspace>,
+    levels: Entity<LevelsRow>,
+    _levels_subscription: gpui::Subscription,
+    trace_on: bool,
+    trace_status: Option<(String, bool)>,
+    trace: Option<Task<()>>,
     rows: Vec<ApexLogRow>,
     split: f32,
     list: Option<Task<()>>,
@@ -111,7 +120,10 @@ impl LogAnalyzerPanel {
                 OrgSelectorEvent::LoadFailed(message) => {
                     this.log.update(cx, |log, cx| log.set_error(message, window, cx))
                 }
-                OrgSelectorEvent::Changed => this.refresh(false, window, cx),
+                OrgSelectorEvent::Changed => {
+                    this.refresh(false, window, cx);
+                    this.restart_trace(window, cx);
+                }
             }
         });
         let broadcaster = org_broadcast(cx);
@@ -146,9 +158,19 @@ impl LogAnalyzerPanel {
             let LogEvent::OpenId(id) = event;
             crate::open_org::open_record(&this.org, &this.project, id, cx);
         });
+        let levels = cx.new(|cx| LevelsRow::new(0, Layout::Wrapped, preset_levels("Default"), window, cx));
+        let levels_subscription = cx.subscribe_in(&levels, window, |this, _, _: &LevelsChanged, window, cx| {
+            this.restart_trace(window, cx)
+        });
         Self {
             project,
             org,
+            workspace: workspace.weak_handle(),
+            levels,
+            _levels_subscription: levels_subscription,
+            trace_on: false,
+            trace_status: None,
+            trace: None,
             _org_subscription: org_subscription,
             table,
             _table_subscription: table_subscription,
@@ -217,6 +239,49 @@ impl LogAnalyzerPanel {
         cx.notify();
     }
 
+    fn restart_trace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.trace = None;
+        self.trace_status = None;
+        let (true, Some(org)) = (self.trace_on, self.org.read(cx).selected().cloned()) else {
+            cx.notify();
+            return;
+        };
+        let levels = self.levels.read(cx).levels();
+        let cwd = working_directory(&self.project, cx);
+        let alias = org.alias.clone().unwrap_or_else(|| org.username.clone());
+        self.trace = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let (username, alias, cwd) = (org.username.clone(), alias.clone(), cwd.clone());
+                let result = cx
+                    .background_spawn(async move { logging::ensure_trace(&username, &alias, levels, &cwd).await })
+                    .await;
+                let wait = if result.is_ok() { 50 * 60 } else { 5 * 60 };
+                let updated = this.update(cx, |this, cx| {
+                    this.trace_status = Some(match result {
+                        Ok(until) => (
+                            format!("Tracing until {}", until.with_timezone(&chrono::Local).format("%H:%M")),
+                            false,
+                        ),
+                        Err(error) => (short_error(&error.to_string()), true),
+                    });
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(wait)).await;
+            }
+        }));
+        cx.notify();
+    }
+
+    fn open_logging_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let org = self.org.read(cx).selected().cloned();
+        self.workspace
+            .update(cx, |workspace, cx| crate::logging_modal::open(workspace, org, window, cx))
+            .log_err();
+    }
+
     fn open_log(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(org), Some(entry)) = (self.org.read(cx).selected().cloned(), self.rows.get(row).cloned())
         else {
@@ -275,7 +340,33 @@ impl Render for LogAnalyzerPanel {
                     .disabled(!can_refresh)
                     .tooltip(Tooltip::text("Refresh"))
                     .on_click(cx.listener(|this, _, window, cx| this.refresh(false, window, cx))),
+            )
+            .child(
+                IconButton::new("log-configure", IconName::Settings)
+                    .icon_size(IconSize::Small)
+                    .tooltip(Tooltip::text("Configure Logging"))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_logging_settings(window, cx))),
             );
+        let trace_row = h_flex()
+            .gap_3()
+            .px_2()
+            .pb_1()
+            .child(
+                Checkbox::new(
+                    "log-trace-me",
+                    if self.trace_on { ToggleState::Selected } else { ToggleState::Unselected },
+                )
+                .label("Trace me")
+                .on_click(cx.listener(|this, state: &ToggleState, window, cx| {
+                    this.trace_on = state.selected();
+                    this.restart_trace(window, cx);
+                })),
+            )
+            .children(self.trace_status.clone().map(|(text, failed)| {
+                Label::new(text)
+                    .size(LabelSize::Small)
+                    .color(if failed { Color::Error } else { Color::Muted })
+            }));
         h_flex()
             .size_full()
             .items_stretch()
@@ -288,6 +379,8 @@ impl Render for LogAnalyzerPanel {
                     .flex_1()
                     .min_w_0()
                     .child(self.org.clone())
+                    .child(self.levels.clone())
+                    .child(trace_row)
                     .child(splitter(
                         "log-analyzer-split",
                         self.split,

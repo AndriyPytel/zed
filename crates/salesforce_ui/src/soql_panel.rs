@@ -1,6 +1,7 @@
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::panel_kit::{
     error_editor, error_pane, set_error_text, short_error, splitter, tab_strip, working_directory,
+    TabActions, TabRename,
 };
 use crate::query_result::{QueryResult, console_text, is_sosl, parse_result};
 use std::time::Instant;
@@ -40,6 +41,7 @@ pub struct SoqlQueryPanel {
     tabs: Vec<SoqlTab>,
     active: usize,
     next_id: usize,
+    renaming: Option<TabRename>,
     org: Entity<OrgSelector>,
     _org_subscription: gpui::Subscription,
     split: f32,
@@ -75,6 +77,7 @@ impl SoqlQueryPanel {
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
+            renaming: None,
             org,
             _org_subscription: org_subscription,
             split: 0.4,
@@ -127,6 +130,29 @@ impl SoqlQueryPanel {
             _links: links,
         });
         self.active = self.tabs.len() - 1;
+        cx.notify();
+    }
+
+    fn start_rename(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) {
+            self.renaming = Some(TabRename::new(id, &tab.title, Self::finish_rename, window, cx));
+            cx.notify();
+        }
+    }
+
+    fn finish_rename(&mut self, apply: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.renaming.take() else {
+            return;
+        };
+        let title = rename.text(cx);
+        if apply && !title.is_empty() {
+            if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == rename.id) {
+                tab.title = title;
+            }
+        }
+        if let Some(tab) = self.tabs.get(self.active) {
+            tab.editor.focus_handle(cx).focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -215,22 +241,6 @@ impl SoqlQueryPanel {
                         cx.notify();
                     })),
             )
-            .child(
-                IconButton::new("soql-add", IconName::Plus)
-                    .icon_size(IconSize::Small)
-                    .tooltip(Tooltip::text("New SOQL Query"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add_tab(window, cx))),
-            )
-            .child(
-                IconButton::new("soql-remove", IconName::Dash)
-                    .icon_size(IconSize::Small)
-                    .tooltip(Tooltip::text("Close SOQL Query"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(id) = this.tabs.get(this.active).map(|tab| tab.id) {
-                            this.close_tab(id, window, cx);
-                        }
-                    })),
-            )
     }
 }
 
@@ -317,12 +327,17 @@ impl Render for SoqlQueryPanel {
                 "soql-tabs",
                 &self.tabs.iter().map(|tab| (tab.id, tab.title.clone())).collect::<Vec<_>>(),
                 self.active,
-                |this: &mut Self, index, _, cx| {
-                    this.active = index;
-                    cx.notify();
+                self.renaming.as_ref(),
+                TabActions {
+                    select: |this: &mut Self, index, _, cx| {
+                        this.active = index;
+                        cx.notify();
+                    },
+                    close: |this: &mut Self, id, window, cx| this.close_tab(id, window, cx),
+                    add: |this: &mut Self, window, cx| this.add_tab(window, cx),
+                    start_rename: |this: &mut Self, id, window, cx| this.start_rename(id, window, cx),
+                    finish_rename: Self::finish_rename,
                 },
-                |this: &mut Self, id, window, cx| this.close_tab(id, window, cx),
-                |this: &mut Self, window, cx| this.add_tab(window, cx),
                 cx,
             ))
             .children(tab_content)
