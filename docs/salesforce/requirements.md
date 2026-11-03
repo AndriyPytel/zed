@@ -32,6 +32,24 @@ Status: ✅ done+verified in app · 🟡 done, not verified in app · 🔧 in pr
 - 🟡 Retrieve dialog: right-click on a folder pre-checks its components even when Local Only filter is off (show them)
 - 🟡 Fresh logs appear in Log Analyzer without manual Refresh (refresh after an Anonymous Apex run in the same org)
 
+## Round 3 (2026-11-03 20:35)
+- 🔧 Apex completion like IC: SOQL-aware fields/keywords in `[SELECT …]`; List/Set/Map → `<|>` (apex-assist-dev)
+- 🔧 Current-file actions in editor + tab context menu: Compare / Deploy / Retrieve / Open in Org (sf-files-dev)
+- 🔧 New ▸ Apex Class / Test Class / Trigger / LWC / Aura / VF Page / VF Component, context-dependent (sf-files-dev + project-panel-dev)
+- 🔧 Project panel header: Select Opened File, Collapse All, ⋮ Show Hidden / Excluded, Hide *-meta.xml, Auto-scroll (project-panel-dev)
+- 🔧 New Session split button: choose agent (Claude, Codex, Zed, Prime…) (agents-ux-dev)
+- 🔧 Local images in chat (agents-ux-dev)
+- ✅ Id link in chat opens the record (user verified)
+
+## Round 4 (2026-11-03 20:45)
+- 🟡 Inner tabs: Rename (double-click / menu); +/− toolbar buttons removed
+- 🟡 Configure Logging modal (Debug Levels + Trace Flags), Log Analyzer levels row + Trace me
+- 🟡 Levels row IC grid: label above dropdown, one row
+- 🟡 Saved deployments (Gearset-like): definitions, git-diff source, history, Deployments panel, Quick Deploy
+- 🟡 Session cost for all sessions (from Prime jsonl); AI Usage ring via `agent.ai_usage.command` (~/.local/bin/claude-usage)
+- 🟡 Apex completion (apex_assist), file actions menus, New ▸ components, project panel header/meta hiding, New Session ⌄, local images
+- ⬜ New ▸ Static Resource has no handler
+
 ## Tooling
 - ✅ Apex LSP: `aer` v1.4.48 in ~/.local/bin, `aer lsp` starts
 

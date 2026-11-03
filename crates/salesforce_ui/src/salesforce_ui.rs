@@ -24,10 +24,10 @@ pub mod soql_panel;
 pub mod transfer;
 
 pub use anonymous_apex::AnonymousApexPanel;
+pub use deployments::DeploymentsPanel;
 pub use log_analyzer::LogAnalyzerPanel;
 pub use status_item::SalesforceStatusItem;
 pub use soql_panel::SoqlQueryPanel;
-pub use deployments::DeploymentsPanel;
 
 use gpui::{App, Context, Window, actions};
 use scope_modal::{Contents, Mode, ScopeRequest};
@@ -50,11 +50,11 @@ actions!(
         ToggleSoqlQuery,
         /// Toggles the Log Analyzer panel.
         ToggleLogAnalyzer,
+        /// Toggles the Deployments panel.
+        ToggleDeployments,
         /// Runs the query in the SOQL Query panel.
         RunSoqlQuery,
         /// Opens the deployment scope with the locally modified components checked.
-        /// Toggles the Deployments panel.
-        ToggleDeployments,
         DeployModified,
         /// Opens the deployment scope with every component checked.
         DeployAll,
@@ -83,17 +83,14 @@ pub fn init(cx: &mut App) {
         workspace.register_action(|workspace, _: &ConfigureLogging, window, cx| {
             logging_modal::open(workspace, None, window, cx);
         });
+        workspace.register_action(|workspace, _: &ToggleDeployments, window, cx| {
+            workspace.toggle_panel_focus::<DeploymentsPanel>(window, cx);
+        });
         register_transfer_actions(workspace);
     })
     .detach();
 }
 
-        workspace.register_action(|workspace, _: &ConfigureLogging, window, cx| {
-            logging_modal::open(workspace, None, window, cx);
-        });
-        workspace.register_action(|workspace, _: &ToggleDeployments, window, cx| {
-            workspace.toggle_panel_focus::<DeploymentsPanel>(window, cx);
-        });
 fn register_transfer_actions(workspace: &mut Workspace) {
     fn open_scope(
         workspace: &mut Workspace,
