@@ -1238,8 +1238,16 @@ impl ProjectPanel {
                                     )
                                     .action(
                                         "Retrieve from Server…",
-                                        Box::new(zed_actions::salesforce::RetrievePath { path }),
+                                        Box::new(zed_actions::salesforce::RetrievePath {
+                                            path: path.clone(),
+                                        }),
                                     )
+                                    .when(!is_dir, |menu| {
+                                        menu.action(
+                                            "Compare with Server",
+                                            Box::new(zed_actions::salesforce::ComparePath { path }),
+                                        )
+                                    })
                             })
                             .separator()
                             .action("Cut", Box::new(Cut))

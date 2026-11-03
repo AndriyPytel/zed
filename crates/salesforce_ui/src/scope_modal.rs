@@ -4,7 +4,8 @@ use crate::inventory::{
 };
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::scope::{Check, Filters, Key, NodeKind, Status, Tree, classify};
-use crate::transfer::{DeployOptions, Job, run_job};
+use crate::panel_kit::working_directory;
+use crate::transfer::{Comparison, DeployOptions, Job, run_job};
 use collections::HashSet;
 use editor::Editor;
 use git_ui_core::file_diff_view::FileDiffView;
@@ -20,7 +21,7 @@ use ui::{
 };
 use project::Project;
 use util::ResultExt;
-use workspace::{ModalView, Workspace};
+use workspace::{ModalView, Toast, Workspace, notifications::NotificationId};
 
 const TEST_LEVELS: [&str; 5] = ["<Default>", "NoTestRun", "RunSpecifiedTests", "RunLocalTests", "RunAllTestsInOrg"];
 const CONTENTS: [&str; 3] = ["Custom", "Modified", "All"];
@@ -97,6 +98,32 @@ pub fn start_job(
             }
         })
         .detach();
+}
+
+pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    struct CompareToast;
+    let root = working_directory(workspace.project(), cx);
+    let weak = cx.entity().downgrade();
+    cx.spawn_in(window, async move |_, cx| {
+        let outcome = cx
+            .background_spawn(async move { crate::transfer::compare_with_server(&root, &path).await })
+            .await;
+        weak.update_in(cx, |workspace, window, cx| {
+            let message = match outcome {
+                Ok(Comparison::Differs(local, server)) => {
+                    let weak = cx.entity().downgrade();
+                    FileDiffView::open(local, server, None, weak, window, cx).detach_and_log_err(cx);
+                    return;
+                }
+                Ok(Comparison::Identical) => "Identical to server".to_string(),
+                Ok(Comparison::NotOnServer) => "Not on server".to_string(),
+                Err(error) => error.to_string(),
+            };
+            workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), message), cx);
+        })
+        .log_err();
+    })
+    .detach();
 }
 
 fn write_output(editor: &Entity<Editor>, text: String, window: &mut Window, cx: &mut App) {

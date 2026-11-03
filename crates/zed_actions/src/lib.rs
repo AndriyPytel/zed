@@ -1017,4 +1017,11 @@ pub mod salesforce {
     pub struct RetrievePath {
         pub path: String,
     }
+
+    /// Retrieves one component and diffs the local file against the server copy.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct ComparePath {
+        pub path: String,
+    }
 }

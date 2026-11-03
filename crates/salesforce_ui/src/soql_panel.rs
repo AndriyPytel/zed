@@ -1,6 +1,9 @@
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
-use crate::panel_kit::{splitter, tab_strip, working_directory};
+use crate::panel_kit::{
+    error_editor, error_pane, set_error_text, short_error, splitter, tab_strip, working_directory,
+};
 use crate::query_result::{QueryResult, console_text, is_sosl, parse_result};
+use std::time::Instant;
 use crate::results_table::ResultsTable;
 use crate::sf::run_sf;
 use crate::{RunSoqlQuery, ToggleSoqlQuery};
@@ -25,6 +28,8 @@ struct SoqlTab {
     editor: Entity<Editor>,
     results: Entity<ResultsTable>,
     console: String,
+    failed: bool,
+    error_editor: Entity<Editor>,
     tooling: bool,
     run: Option<Task<()>>,
 }
@@ -53,12 +58,14 @@ impl SoqlQueryPanel {
     fn new(workspace: &Workspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = workspace.project().clone();
         let org = cx.new(|cx| OrgSelector::new("soql-org", project.clone(), window, cx));
-        let org_subscription = cx.subscribe_in(&org, window, |this, _, event, _, cx| {
+        let org_subscription = cx.subscribe_in(&org, window, |this, _, event, window, cx| {
             let OrgSelectorEvent::LoadFailed(message) = event else {
                 return;
             };
             for tab in &mut this.tabs {
-                tab.console = message.clone();
+                tab.console = short_error(message);
+                tab.failed = true;
+                set_error_text(&tab.error_editor, message, window, cx);
             }
             cx.notify();
         });
@@ -107,6 +114,8 @@ impl SoqlQueryPanel {
             editor,
             results,
             console: String::new(),
+            failed: false,
+            error_editor: error_editor(window, cx),
             tooling: false,
             run: None,
         });
@@ -137,24 +146,28 @@ impl SoqlQueryPanel {
         }
         let id = tab.id;
         let tooling = tab.tooling;
-        tab.console = format!("Executing:\n{query}\nRunning…");
+        tab.console = "Running…".to_string();
+        tab.failed = false;
         tab.run = Some(cx.spawn_in(window, async move |this, cx| {
-            let shown = query.clone();
+            let started = Instant::now();
             let outcome = cx
                 .background_spawn(async move { run_query(&query, &org.username, tooling, &cwd).await })
                 .await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|tab| tab.id == id) else {
                     return;
                 };
                 tab.run = None;
                 match outcome {
                     Ok(result) => {
-                        tab.console = console_text(&shown, &Ok(result.rows.len()));
+                        tab.console = console_text(result.rows.len(), started.elapsed().as_millis());
                         tab.results.update(cx, |results, cx| results.set_result(result, cx));
                     }
                     Err(error) => {
-                        tab.console = console_text(&shown, &Err(error.to_string()));
+                        let message = error.to_string();
+                        tab.console = short_error(&message);
+                        tab.failed = true;
+                        set_error_text(&tab.error_editor, &message, window, cx);
                         tab.results
                             .update(cx, |results, cx| results.set_result(QueryResult::default(), cx));
                     }
@@ -246,7 +259,11 @@ impl Render for SoqlQueryPanel {
         let tab_content = self.tabs.get(self.active).map(|tab| {
             let results = v_flex()
                 .size_full()
-                .child(div().flex_1().min_h_0().child(tab.results.clone()))
+                .child(div().flex_1().min_h_0().child(if tab.failed {
+                    error_pane(&tab.error_editor, cx).into_any_element()
+                } else {
+                    tab.results.clone().into_any_element()
+                }))
                 .child(
                     div()
                         .id("soql-console")
@@ -256,7 +273,11 @@ impl Render for SoqlQueryPanel {
                         .border_t_1()
                         .border_color(cx.theme().colors().border)
                         .p_1()
-                        .child(Label::new(tab.console.clone()).size(LabelSize::Small)),
+                        .child(
+                            Label::new(tab.console.clone())
+                                .size(LabelSize::Small)
+                                .color(if tab.failed { Color::Error } else { Color::Default }),
+                        ),
                 );
             h_flex()
                 .flex_1()

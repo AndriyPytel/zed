@@ -1,4 +1,5 @@
-use crate::inventory::parse_package_dirs;
+use crate::inventory::{components_for_paths, parse_package_dirs};
+use crate::org::load_orgs;
 use crate::scope::Key;
 use crate::sf::run_sf_envelope;
 use serde_json::Value;
@@ -216,6 +217,44 @@ pub fn plan_merge(root: &Path, package_dirs: &[String], output_dir: &Path, retri
         }
     }
     plan
+}
+
+pub enum Comparison {
+    Differs(PathBuf, PathBuf),
+    Identical,
+    NotOnServer,
+}
+
+/// Retrieves the one component behind `path` from the default org into `.sf/zed-merge`; a component the server lacks comes back as Failed entries without a file path.
+pub async fn compare_with_server(root: &Path, path: &Path) -> anyhow::Result<Comparison> {
+    let keys = components_for_paths(root, &[path.to_path_buf()]).await?;
+    anyhow::ensure!(!keys.is_empty(), "Not a Salesforce component");
+    let orgs = load_orgs(root).await?;
+    let org = orgs
+        .default
+        .and_then(|index| orgs.orgs.get(index))
+        .ok_or_else(|| anyhow::anyhow!("No default org"))?;
+    let output_dir = root.join(".sf/zed-merge");
+    std::fs::remove_dir_all(&output_dir).ok();
+    let args = retrieve_args(&keys, &org.username, Some(&output_dir));
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let envelope = run_sf_envelope(&refs, root).await?;
+    if envelope["status"].as_i64().unwrap_or(1) != 0 {
+        anyhow::bail!("{}", envelope["message"].as_str().unwrap_or("sf command failed"));
+    }
+    let retrieved: Vec<PathBuf> = result_files(&envelope).into_iter().map(|(_, file)| file).collect();
+    if retrieved.is_empty() {
+        return Ok(Comparison::NotOnServer);
+    }
+    let pair = retrieved.into_iter().find_map(|file| {
+        let relative = file.strip_prefix(&output_dir).ok()?;
+        path.ends_with(relative).then(|| (path.to_path_buf(), file))
+    });
+    Ok(match pair {
+        Some((local, server)) if std::fs::read(&local).ok() == std::fs::read(&server).ok() => Comparison::Identical,
+        Some((local, server)) => Comparison::Differs(local, server),
+        None => Comparison::NotOnServer,
+    })
 }
 
 pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {

@@ -1,6 +1,6 @@
-use gpui::{
-    App, Context, DragMoveEvent, IntoElement, Render, Window, px,
-};
+use editor::Editor;
+use gpui::{App, Context, DragMoveEvent, Entity, IntoElement, Render, Window, px};
+use language::language_settings::SoftWrap;
 use project::Project;
 use std::path::PathBuf;
 use ui::{IconButton, Tab, TabBar, TabPosition, Tooltip, prelude::*};
@@ -116,4 +116,47 @@ pub fn tab_strip<T: 'static>(
                 .tooltip(Tooltip::text("New tab"))
                 .on_click(cx.listener(move |this, _, window, cx| add(this, window, cx))),
         )
+}
+
+pub fn error_editor(window: &mut Window, cx: &mut App) -> Entity<Editor> {
+    cx.new(|cx| {
+        let mut editor = Editor::multi_line(window, cx);
+        editor.set_read_only(true);
+        editor.set_show_line_numbers(false, cx);
+        editor.set_show_gutter(false, cx);
+        editor.set_show_wrap_guides(false, cx);
+        editor.set_show_indent_guides(false, cx);
+        editor.set_soft_wrap_mode(SoftWrap::EditorWidth, cx);
+        editor
+    })
+}
+
+pub fn set_error_text(editor: &Entity<Editor>, message: &str, window: &mut Window, cx: &mut App) {
+    editor.update(cx, |editor, cx| {
+        editor.set_read_only(false);
+        editor.set_text(message, window, cx);
+        editor.set_read_only(true);
+    });
+}
+
+pub fn error_pane(editor: &Entity<Editor>, cx: &App) -> impl IntoElement {
+    v_flex()
+        .size_full()
+        .bg(cx.theme().colors().editor_background)
+        .child(
+            h_flex()
+                .gap_1()
+                .p_2()
+                .child(Icon::new(IconName::XCircle).color(Color::Error))
+                .child(Label::new("Error").color(Color::Error)),
+        )
+        .child(div().flex_1().min_h_0().px_2().child(editor.clone()))
+}
+
+pub fn short_error(message: &str) -> String {
+    let line = message.lines().next().unwrap_or_default();
+    match line.char_indices().nth(120) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_string(),
+    }
 }

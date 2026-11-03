@@ -95,6 +95,9 @@ fn register_transfer_actions(workspace: &mut Workspace) {
     workspace.register_action(|workspace, action: &zed_actions::salesforce::RetrievePath, window, cx| {
         open_scope(workspace, Mode::Retrieve, Contents::Custom, vec![PathBuf::from(&action.path)], window, cx);
     });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::ComparePath, window, cx| {
+        scope_modal::compare_with_server(workspace, PathBuf::from(&action.path), window, cx);
+    });
     workspace.register_action(|workspace, _: &PushMetadata, window, cx| {
         let root = panel_kit::working_directory(workspace.project(), cx);
         scope_modal::start_job(cx.entity().downgrade(), root, "Salesforce: Push", Job::Push { username: None }, window, cx);

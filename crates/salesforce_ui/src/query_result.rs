@@ -199,11 +199,8 @@ pub fn is_sosl(query: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case("find"))
 }
 
-pub fn console_text(query: &str, outcome: &Result<usize, String>) -> String {
-    match outcome {
-        Ok(rows) => format!("Executing:\n{}\n{rows} rows returned.", query.trim()),
-        Err(error) => format!("Executing:\n{}\n{error}", query.trim()),
-    }
+pub fn console_text(rows: usize, millis: u128) -> String {
+    format!("{rows} rows returned ({millis} ms)")
 }
 
 #[cfg(test)]
@@ -267,8 +264,8 @@ mod tests {
         assert!(!is_sosl("SELECT Id FROM Account"));
         assert!(!is_sosl("fi"));
         assert_eq!(
-            console_text("SELECT Id FROM A\n", &Ok(3)),
-            "Executing:\nSELECT Id FROM A\n3 rows returned."
+            console_text(3, 42),
+            "3 rows returned (42 ms)"
         );
     }
 }

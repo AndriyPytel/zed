@@ -101,7 +101,7 @@ impl AnonymousApexPanel {
 
     fn set_all_logs(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         for tab in &self.tabs {
-            tab.log.update(cx, |log, cx| log.set_message(message, window, cx));
+            tab.log.update(cx, |log, cx| log.set_error(message, window, cx));
         }
     }
 
@@ -266,7 +266,7 @@ impl AnonymousApexPanel {
                 .await;
             log.update_in(cx, |log, window, cx| match result {
                 Ok(result) => log.set_log(&result.headline(), &result.debug_log, window, cx),
-                Err(error) => log.set_message(&format!("Error: {error}"), window, cx),
+                Err(error) => log.set_error(&error.to_string(), window, cx),
             })
             .log_err();
             this.update(cx, |this, cx| {

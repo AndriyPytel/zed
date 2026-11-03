@@ -1,3 +1,4 @@
+use crate::panel_kit::{error_editor, error_pane, set_error_text};
 use crate::log_parser::{LogLine, LogTree, Node, parse};
 use collections::HashSet;
 use editor::{Editor, EditorEvent, HighlightKey, SelectionEffects};
@@ -46,6 +47,8 @@ fn tone_color(tone: Tone, cx: &App) -> Hsla {
 
 pub struct LogView {
     editor: Entity<Editor>,
+    error: Option<Entity<Editor>>,
+    error_editor: Entity<Editor>,
     search: Entity<Editor>,
     headline: String,
     lines: Vec<LogLine>,
@@ -96,8 +99,11 @@ impl LogView {
                 this.refresh(window, cx);
             }
         });
+        let error_editor = error_editor(window, cx);
         Self {
             editor,
+            error: None,
+            error_editor,
             search,
             headline: String::new(),
             lines: Vec::new(),
@@ -117,11 +123,18 @@ impl LogView {
     }
 
     pub fn set_log(&mut self, headline: &str, log: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = None;
         self.headline = headline.to_string();
         self.lines = parse(log);
         self.tree = LogTree::build(&self.lines);
         self.collapsed.clear();
         self.refresh(window, cx);
+    }
+
+    pub fn set_error(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_log(&crate::panel_kit::short_error(message), "", window, cx);
+        set_error_text(&self.error_editor, message, window, cx);
+        self.error = Some(self.error_editor.clone());
     }
 
     pub fn set_message(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -393,6 +406,7 @@ impl LogView {
 impl Render for LogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.mode {
+            _ if self.error.is_some() => error_pane(&self.error_editor, cx).into_any_element(),
             LogMode::Raw => div().size_full().child(self.editor.clone()).into_any_element(),
             LogMode::Tree => uniform_list(
                 "log-tree-rows",

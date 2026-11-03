@@ -106,7 +106,7 @@ impl LogAnalyzerPanel {
         let org_subscription = cx.subscribe_in(&org, window, |this, _, event, window, cx| {
             match event {
                 OrgSelectorEvent::LoadFailed(message) => {
-                    this.log.update(cx, |log, cx| log.set_message(message, window, cx))
+                    this.log.update(cx, |log, cx| log.set_error(message, window, cx))
                 }
                 OrgSelectorEvent::Changed => this.refresh(window, cx),
             }
@@ -183,9 +183,9 @@ impl LogAnalyzerPanel {
                             log.set_message(&format!("{count} logs"), window, cx)
                         });
                     }
-                    Err(error) => this.log.update(cx, |log, cx| {
-                        log.set_message(&format!("Error: {error}"), window, cx)
-                    }),
+                    Err(error) => this
+                        .log
+                        .update(cx, |log, cx| log.set_error(&error.to_string(), window, cx)),
                 }
             })
             .log_err();
@@ -219,7 +219,7 @@ impl LogAnalyzerPanel {
                         Some(body) => log.set_log(&headline, &body, window, cx),
                         None => log.set_message("The log has no body", window, cx),
                     },
-                    Err(error) => log.set_message(&format!("Error: {error}"), window, cx),
+                    Err(error) => log.set_error(&error.to_string(), window, cx),
                 });
             })
             .log_err();
