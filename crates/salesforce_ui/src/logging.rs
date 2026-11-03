@@ -73,7 +73,7 @@ const LEVELS_QUERY: &str = "SELECT Id, DeveloperName, ApexCode, ApexProfiling, C
 Database, Nba, System, Validation, Visualforce, Wave, Workflow FROM DebugLevel ORDER BY DeveloperName";
 
 const FLAGS_QUERY: &str = "SELECT Id, LogType, TracedEntityId, TracedEntity.Name, CreatedBy.Name, \
-StartDate, ExpirationDate, DebugLevelId FROM TraceFlag ORDER BY ExpirationDate DESC";
+StartDate, CreatedDate, ExpirationDate, DebugLevelId FROM TraceFlag ORDER BY ExpirationDate DESC";
 
 const USERS_QUERY: &str =
     "SELECT Id, Name, Username FROM User WHERE IsActive = true ORDER BY Name LIMIT 2000";
@@ -121,7 +121,7 @@ pub fn parse_flags(result: &Value) -> Vec<TraceFlagRecord> {
             entity_id: text(&record["TracedEntityId"]),
             entity_name: text(&record["TracedEntity"]["Name"]),
             created_by: text(&record["CreatedBy"]["Name"]),
-            start: parse_time(&record["StartDate"]),
+            start: parse_time(&record["StartDate"]).or_else(|| parse_time(&record["CreatedDate"])),
             expiration: parse_time(&record["ExpirationDate"]),
             debug_level_id: text(&record["DebugLevelId"]),
         })
@@ -273,11 +273,11 @@ mod tests {
         let parsed = parse_flags(&json!({"records": [{
             "Id": "7tf1", "LogType": "USER_DEBUG", "TracedEntityId": "005x",
             "TracedEntity": {"Name": "Ann"}, "CreatedBy": {"Name": "Bob"},
-            "StartDate": null, "ExpirationDate": "2026-11-03T17:47:39.000+0000", "DebugLevelId": "7dl1"
+            "StartDate": null, "CreatedDate": "2026-11-03T16:47:39.000+0000", "ExpirationDate": "2026-11-03T17:47:39.000+0000", "DebugLevelId": "7dl1"
         }]}));
         assert_eq!(parsed[0].entity_name, "Ann");
         assert_eq!(parsed[0].created_by, "Bob");
-        assert!(parsed[0].start.is_none());
+        assert_eq!(format_time(parsed[0].start.unwrap()), "2026-11-03T16:47:39.000Z");
         assert_eq!(format_time(parsed[0].expiration.unwrap()), "2026-11-03T17:47:39.000Z");
         assert_eq!(log_type_label("DEVELOPER_LOG"), "Developer log");
     }

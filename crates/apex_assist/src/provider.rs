@@ -14,14 +14,104 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flavour {
+    Soql,
+    Apex,
+}
+
+pub type OrgSource = Rc<dyn Fn(&App) -> Option<String>>;
+
+struct Forced {
+    flavour: Flavour,
+    org: OrgSource,
+}
+
 pub struct ApexAssistProvider {
     project: Entity<Project>,
+    forced: Option<Forced>,
 }
 
 impl ApexAssistProvider {
     pub fn new(project: Entity<Project>) -> Self {
-        Self { project }
+        Self { project, forced: None }
     }
+
+    pub fn forced(project: Entity<Project>, flavour: Flavour, org: OrgSource) -> Self {
+        Self { project, forced: Some(Forced { flavour, org }) }
+    }
+
+    fn flavour(&self, buffer: &Buffer) -> Option<bool> {
+        match &self.forced {
+            Some(forced) => Some(forced.flavour == Flavour::Soql),
+            None => language_flavour(buffer),
+        }
+    }
+}
+
+/// Typing decides the trigger: identifiers always, `.` `,` space and `<` only where a query or generic can continue.
+pub fn triggers_on(text: &str, offset: usize, typed: char, whole_document: bool) -> bool {
+    if typed.is_alphanumeric() || typed == '_' {
+        return true;
+    }
+    let in_query = soql::analyze(text, offset, whole_document).is_some();
+    match typed {
+        '.' => in_query,
+        ',' | ' ' | '<' => {
+            let line_start = text[..offset].rfind('\n').map_or(0, |n| n + 1);
+            in_query || generics::in_type_arguments(&text[line_start..offset])
+        }
+        _ => false,
+    }
+}
+
+fn type_completions(
+    prefix: &str,
+    in_types: bool,
+    range: Range<text::Anchor>,
+    server_id: LanguageServerId,
+) -> Vec<Completion> {
+    let lower = prefix.to_ascii_lowercase();
+    BUILTIN_TYPES
+        .iter()
+        .filter(|name| in_types || generics::snippet_for(name).is_some())
+        .filter(|name| name.to_ascii_lowercase().starts_with(&lower))
+        .map(|name| {
+            let snippet = generics::snippet_for(name);
+            let lsp_completion = CompletionItem {
+                label: name.to_string(),
+                kind: Some(CompletionItemKind::CLASS),
+                sort_text: Some(format!("0_{name}")),
+                filter_text: Some(name.to_string()),
+                insert_text_format: snippet.map(|_| InsertTextFormat::SNIPPET),
+                ..Default::default()
+            };
+            Completion {
+                replace_range: range.clone(),
+                new_text: snippet.map_or_else(|| name.to_string(), str::to_string),
+                label: CodeLabel::new(
+                    if snippet.is_some() { format!("{name}<>") } else { name.to_string() },
+                    0..name.len(),
+                    Vec::new(),
+                ),
+                documentation: None,
+                source: CompletionSource::Lsp {
+                    insert_range: None,
+                    server_id,
+                    lsp_completion: Box::new(lsp_completion),
+                    lsp_defaults: None,
+                    resolved: true,
+                },
+                icon_path: None,
+                icon_color: None,
+                match_start: None,
+                snippet_deduplication_key: None,
+                insert_text_mode: None,
+                confirm: snippet.map(|_| retrigger()),
+                group: None,
+            }
+        })
+        .collect()
 }
 
 fn lsp_kind(kind: ItemKind) -> CompletionItemKind {
@@ -164,15 +254,18 @@ impl CompletionProvider for ApexAssistProvider {
     ) -> Task<Result<Vec<CompletionResponse>>> {
         let inner = self.project.completions(buffer, buffer_position, trigger, window, cx);
         let snapshot = buffer.read(cx).snapshot();
-        let Some(whole_document) = language_flavour(buffer.read(cx)) else {
+        let Some(whole_document) = self.flavour(buffer.read(cx)) else {
             return inner;
         };
+        let forced_org = self.forced.as_ref().map(|forced| (forced.org)(cx));
+        let synthesize_types = matches!(&self.forced, Some(f) if f.flavour == Flavour::Apex);
         let cwd: Option<PathBuf> = self
             .project
             .read(cx)
             .visible_worktrees(cx)
             .next()
-            .map(|worktree| worktree.read(cx).abs_path().to_path_buf());
+            .map(|worktree| worktree.read(cx).abs_path().to_path_buf())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
         let offset = buffer_position.to_offset(&snapshot);
         cx.background_spawn(async move {
             let mut responses = inner.await.unwrap_or_default();
@@ -188,7 +281,18 @@ impl CompletionProvider for ApexAssistProvider {
                     .map_or(line_start, |n| line_start + n + 1);
                 let before = &text[line_start..word_start];
                 let member_access = before.ends_with('.') || text[offset..].starts_with('<');
-                refine_apex(&mut responses, generics::in_type_arguments(before), member_access);
+                let in_types = generics::in_type_arguments(before);
+                refine_apex(&mut responses, in_types, member_access);
+                if synthesize_types && !member_access {
+                    let prefix = &text[word_start..offset];
+                    let range = anchors(word_start..offset);
+                    let completions = type_completions(prefix, in_types, range, server_id_of(&responses));
+                    responses.push(CompletionResponse {
+                        completions,
+                        display_options: CompletionDisplayOptions::default(),
+                        is_incomplete: false,
+                    });
+                }
                 return Ok(responses);
             };
             if context.position == Position::Bind {
@@ -198,7 +302,7 @@ impl CompletionProvider for ApexAssistProvider {
             let Some(cwd) = cwd else {
                 return Ok(responses);
             };
-            let items = match fetch(&context, &cwd).await {
+            let items = match fetch(&context, forced_org, &cwd).await {
                 Ok(items) => items,
                 Err(_) => return Ok(responses),
             };
@@ -248,6 +352,15 @@ impl CompletionProvider for ApexAssistProvider {
         trigger_in_words: bool,
         cx: &mut Context<editor::Editor>,
     ) -> bool {
+        if let Some(whole) = self.flavour(buffer.read(cx)).filter(|_| self.forced.is_some()) {
+            let snapshot = buffer.read(cx).snapshot();
+            let offset = position.to_offset(&snapshot);
+            let mut chars = text.chars();
+            return match (chars.next(), chars.next()) {
+                (Some(typed), None) => triggers_on(&snapshot.text(), offset, typed, whole),
+                _ => false,
+            };
+        }
         if (text == " " || text == ",") && language_flavour(buffer.read(cx)).is_some() {
             let snapshot = buffer.read(cx).snapshot();
             let offset = position.to_offset(&snapshot);
@@ -272,7 +385,62 @@ impl CompletionProvider for ApexAssistProvider {
     }
 }
 
-async fn fetch(context: &SoqlContext, cwd: &std::path::Path) -> Result<Vec<Item>> {
-    let org = schema::target_org(cwd).await?;
+async fn fetch(context: &SoqlContext, forced_org: Option<Option<String>>, cwd: &std::path::Path) -> Result<Vec<Item>> {
+    let org = match forced_org {
+        Some(Some(org)) => org,
+        Some(None) => return Ok(Vec::new()),
+        None => schema::target_org(cwd).await?,
+    };
     soql_items(context, &org, cwd).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at_end(text: &str, whole: bool) -> bool {
+        let typed = text.chars().last().unwrap();
+        triggers_on(text, text.len(), typed, whole)
+    }
+
+    #[test]
+    fn identifiers_always_trigger() {
+        assert!(at_end("SELECT I", true));
+        assert!(at_end("List", false));
+    }
+
+    #[test]
+    fn dot_comma_and_space_trigger_inside_a_query() {
+        assert!(at_end("SELECT Id FROM Contact WHERE Account.", true));
+        assert!(at_end("SELECT Id,", true));
+        assert!(at_end("SELECT Id ", true));
+        assert!(at_end("List<Account> a = [SELECT Id, ", false));
+    }
+
+    #[test]
+    fn plain_apex_punctuation_does_not_trigger() {
+        assert!(!at_end("system.", false));
+        assert!(!at_end("Integer a = 1, ", false));
+        assert!(!at_end("System.debug(1);", false));
+    }
+
+    #[test]
+    fn generic_arguments_trigger_on_comma_and_angle() {
+        assert!(at_end("Map<", false));
+        assert!(at_end("Map<String, ", false));
+    }
+
+    #[test]
+    fn synthetic_types_follow_the_prefix() {
+        let anchor = text::Anchor::min_for_buffer(text::BufferId::new(1).unwrap());
+        let names = |prefix: &str, in_types: bool| {
+            type_completions(prefix, in_types, anchor..anchor, LanguageServerId(0))
+                .into_iter()
+                .map(|c| c.new_text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("Li", false), vec!["List<$1>$0"]);
+        assert_eq!(names("Str", true), vec!["String"]);
+        assert!(names("Str", false).is_empty());
+    }
 }

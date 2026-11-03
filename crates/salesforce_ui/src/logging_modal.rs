@@ -18,6 +18,24 @@ use workspace::{ModalView, Workspace};
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
 const NAME_WIDTH: f32 = 190.;
+const CELL_INSET: f32 = 5.;
+const TYPE_WIDTH: f32 = 130.;
+const ENTITY_WIDTH: f32 = 280.;
+const CREATED_BY_WIDTH: f32 = 160.;
+const DATE_WIDTH: f32 = 150.;
+const LEVEL_WIDTH: f32 = 220.;
+
+fn column(width: f32) -> gpui::Div {
+    div().w(px(width)).flex_none().overflow_hidden()
+}
+
+fn heading(label: &'static str, width: f32) -> impl IntoElement {
+    column(width).pl(px(CELL_INSET)).child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+}
+
+fn text_cell(width: f32, text: String) -> impl IntoElement {
+    column(width).pl(px(CELL_INSET)).child(Label::new(text).truncate())
+}
 
 pub fn open(workspace: &mut Workspace, org: Option<Org>, window: &mut Window, cx: &mut Context<Workspace>) {
     let project = workspace.project().clone();
@@ -341,7 +359,7 @@ impl LoggingModal {
                 .or_else(|| user.map(|user| user.name.clone()))
                 .unwrap_or_default(),
             created_by: record.map(|record| record.created_by.clone()).unwrap_or_default(),
-            start: record.and_then(|record| record.start),
+            start: record.and_then(|record| record.start).or_else(|| Some(Utc::now())),
             expiration,
             level_uid,
             level_menu: menu,
@@ -653,9 +671,6 @@ impl LoggingModal {
 
     fn render_levels(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
-        let heading = |label: &'static str, width: f32| {
-            div().w(px(width)).child(Label::new(label).size(LabelSize::XSmall).color(Color::Muted))
-        };
         let header = h_flex()
             .gap_1()
             .px_1()
@@ -671,8 +686,8 @@ impl LoggingModal {
                 .id(("logging-level", level.uid))
                 .px_1()
                 .py_0p5()
-                .when(self.selected_level == Some(index), |row| row.bg(colors.element_selected))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .when(self.selected_level == Some(index), |row| row.bg(colors.element_selected).rounded_sm())
+                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
                     this.selected_level = Some(index);
                     cx.notify();
                 }))
@@ -682,6 +697,7 @@ impl LoggingModal {
                         .child(
                             div()
                                 .w(px(NAME_WIDTH))
+                                .flex_none()
                                 .px_1()
                                 .border_1()
                                 .border_color(colors.border)
@@ -707,15 +723,12 @@ impl LoggingModal {
                     .on_click(cx.listener(|this, _, window, cx| this.remove_level(window, cx))),
             );
         v_flex()
-            .flex_1()
-            .min_h_0()
             .child(Self::section_header("Debug Levels", buttons, colors.border))
             .child(header)
             .child(
                 div()
                     .id("logging-levels-scroll")
-                    .flex_1()
-                    .min_h_0()
+                    .max_h(px(220.))
                     .overflow_y_scroll()
                     .child(v_flex().children(rows)),
             )
@@ -725,18 +738,15 @@ impl LoggingModal {
         let colors = cx.theme().colors().clone();
         let error_color = cx.theme().status().error;
         let now = Utc::now();
-        let heading = |label: &'static str, width: f32| {
-            div().w(px(width)).child(Label::new(label).size(LabelSize::XSmall).color(Color::Muted))
-        };
         let header = h_flex()
             .gap_2()
             .px_1()
-            .child(heading("Type", 130.))
-            .child(heading("Traced Entity", 280.))
-            .child(heading("Created By", 160.))
-            .child(heading("Start Date", 150.))
-            .child(heading("Expiration Date", 150.))
-            .child(heading("Debug Level", 220.));
+            .child(heading("Type", TYPE_WIDTH))
+            .child(heading("Traced Entity", ENTITY_WIDTH))
+            .child(heading("Created By", CREATED_BY_WIDTH))
+            .child(heading("Start Date", DATE_WIDTH))
+            .child(heading("Expiration Date", DATE_WIDTH))
+            .child(heading("Debug Level", LEVEL_WIDTH));
         let rows = self.flags.iter().enumerate().map(|(index, flag)| {
             let username = self
                 .users
@@ -759,15 +769,15 @@ impl LoggingModal {
                 .trigger_size(ButtonSize::Compact)
                 .into_any_element()
             } else {
-                Label::new(log_type_label(&flag.log_type).to_string()).into_any_element()
+                Label::new(log_type_label(&flag.log_type).to_string()).ml(px(CELL_INSET)).into_any_element()
             };
             let expired = parse_local(&flag.expiration.read(cx).text(cx)).is_some_and(|time| time < now);
             v_flex()
                 .id(("logging-flag", flag.uid))
                 .px_1()
                 .py_0p5()
-                .when(self.selected_flag == Some(index), |row| row.bg(colors.element_selected))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .when(self.selected_flag == Some(index), |row| row.bg(colors.element_selected).rounded_sm())
+                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
                     this.selected_flag = Some(index);
                     cx.notify();
                 }))
@@ -775,19 +785,19 @@ impl LoggingModal {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(div().w(px(130.)).child(type_cell))
+                        .child(column(TYPE_WIDTH).child(type_cell))
                         .child(
-                            h_flex()
-                                .w(px(280.))
-                                .gap_2()
-                                .child(Label::new(flag.entity_name.clone()))
-                                .child(Label::new(username).size(LabelSize::Small).color(Color::Muted)),
+                            column(ENTITY_WIDTH).pl(px(CELL_INSET)).child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(div().flex_none().max_w(px(150.)).child(Label::new(flag.entity_name.clone()).truncate()))
+                                    .child(div().flex_1().min_w_0().child(Label::new(username).size(LabelSize::Small).color(Color::Muted).truncate())),
+                            ),
                         )
-                        .child(div().w(px(160.)).child(Label::new(flag.created_by.clone())))
-                        .child(div().w(px(150.)).child(Label::new(flag.start.map(format_local).unwrap_or_default())))
+                        .child(text_cell(CREATED_BY_WIDTH, flag.created_by.clone()))
+                        .child(text_cell(DATE_WIDTH, flag.start.map(format_local).unwrap_or_default()))
                         .child(
-                            div()
-                                .w(px(150.))
+                            column(DATE_WIDTH)
                                 .px_1()
                                 .border_1()
                                 .border_color(if expired { error_color } else { colors.border })
@@ -795,11 +805,10 @@ impl LoggingModal {
                                 .child(flag.expiration.clone()),
                         )
                         .child(
-                            div().w(px(220.)).child(
+                            column(LEVEL_WIDTH).child(
                                 DropdownMenu::new(("logging-flag-level", flag.uid), level_label, flag.level_menu.clone())
                                     .style(DropdownStyle::Outlined)
-                                    .trigger_size(ButtonSize::Compact)
-                                    .full_width(true),
+                                    .trigger_size(ButtonSize::Compact),
                             ),
                         ),
                 )
@@ -832,15 +841,12 @@ impl LoggingModal {
                     .on_click(cx.listener(|this, _, window, cx| this.delete_expired(window, cx))),
             );
         v_flex()
-            .flex_1()
-            .min_h_0()
             .child(Self::section_header("Trace Flags", buttons, colors.border))
             .child(header)
             .child(
                 div()
                     .id("logging-flags-scroll")
-                    .flex_1()
-                    .min_h_0()
+                    .max_h(px(260.))
                     .overflow_y_scroll()
                     .child(v_flex().children(rows)),
             )
@@ -911,7 +917,7 @@ impl Render for LoggingModal {
             .elevation_3(cx)
             .relative()
             .w(px(1300.))
-            .h(px(700.))
+            .min_h(px(420.))
             .max_w(relative(0.95))
             .max_h(relative(0.9))
             .p_3()
@@ -932,7 +938,7 @@ impl Render for LoggingModal {
                     .child(Button::new("logging-cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))))
                     .child(
                         Button::new("logging-save", "Save")
-                            .style(ButtonStyle::Filled)
+                            .style(ButtonStyle::Tinted(ui::TintColor::Accent))
                             .disabled(self.busy || self.org.is_none())
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),

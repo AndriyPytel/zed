@@ -138,6 +138,17 @@ impl DeploymentsPanel {
         }
     }
 
+    fn new_deployment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let request = scope_modal::ScopeRequest {
+            mode: scope_modal::Mode::Deploy,
+            contents: scope_modal::Contents::Custom,
+            paths: Vec::new(),
+        };
+        self.workspace
+            .update(cx, |workspace, cx| scope_modal::open(workspace, request, window, cx))
+            .log_err();
+    }
+
     fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(definition) = self.selected_definition().cloned() else {
             return;
@@ -293,12 +304,24 @@ impl Render for DeploymentsPanel {
             .gap_1()
             .border_r_1()
             .border_color(cx.theme().colors().border)
+            .child(button("dep-new", IconName::Plus, "New Deployment…", true).on_click(cx.listener(|this, _, window, cx| this.new_deployment(window, cx))))
             .child(button("dep-run", IconName::PlayFilled, "Run", has_selection).on_click(cx.listener(|this, _, window, cx| this.run(false, window, cx))))
             .child(button("dep-validate", IconName::Check, "Validate", has_selection).on_click(cx.listener(|this, _, window, cx| this.run(true, window, cx))))
             .child(button("dep-edit", IconName::Pencil, "Edit", has_selection).on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))))
             .child(button("dep-duplicate", IconName::Copy, "Duplicate", has_selection).on_click(cx.listener(|this, _, _, cx| this.duplicate(cx))))
             .child(button("dep-delete", IconName::Trash, "Delete", has_selection).on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))))
             .child(button("dep-refresh", IconName::ArrowCircle, "Refresh", true).on_click(cx.listener(|this, _, _, cx| this.reload(cx))));
+        let empty_state = v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(Label::new("No saved deployments").color(Color::Muted))
+            .child(
+                Button::new("dep-new-empty", "New Deployment…")
+                    .style(ButtonStyle::Filled)
+                    .on_click(cx.listener(|this, _, window, cx| this.new_deployment(window, cx))),
+            );
         let definitions = v_flex()
             .size_full()
             .child(self.header(
@@ -311,15 +334,18 @@ impl Render for DeploymentsPanel {
                 ],
                 cx,
             ))
-            .child(
+            .child(if self.definitions.is_empty() {
+                empty_state.flex_1().into_any_element()
+            } else {
                 uniform_list(
                     "sf-deployments",
                     self.definitions.len(),
                     cx.processor(|this, range: Range<usize>, _, cx| range.map(|index| this.definition_row(index, cx)).collect::<Vec<_>>()),
                 )
                 .track_scroll(&self.definitions_scroll)
-                .flex_1(),
-            );
+                .flex_1()
+                .into_any_element()
+            });
         let runs = v_flex()
             .size_full()
             .child(self.header(

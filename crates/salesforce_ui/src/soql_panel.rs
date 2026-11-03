@@ -111,6 +111,18 @@ impl SoqlQueryPanel {
             editor.set_placeholder_text("Enter SOQL or SOSL", window, cx);
             editor
         });
+        let org = self.org.downgrade();
+        apex_assist::attach(
+            &editor,
+            self.project.clone(),
+            apex_assist::Flavour::Soql,
+            move |cx| {
+                let org = org.upgrade()?;
+                let org = org.read(cx).selected()?;
+                Some(org.alias.clone().unwrap_or_else(|| org.username.clone()))
+            },
+            cx,
+        );
         let results = cx.new(|cx| ResultsTable::new(true, cx).with_id_links());
         let links = cx.subscribe(&results, |this, _, event, cx| {
             if let ResultsEvent::OpenId(id) = event {

@@ -37,6 +37,7 @@ pub struct RunSummary {
 #[derive(Default)]
 pub struct JobOutput {
     pub text: String,
+    pub links: Vec<OutputLink>,
     pub diffs: Vec<(PathBuf, PathBuf)>,
     pub summary: Option<RunSummary>,
 }
@@ -72,7 +73,7 @@ pub fn summarize(envelope: &Value) -> RunSummary {
         text.push_str(&format!("; and {more} more"));
     }
     RunSummary {
-        success: render_result("", envelope).0,
+        success: render_result("", envelope, Path::new("")).0,
         deploy_id: result["id"].as_str().map(str::to_string),
         components: result["numberComponentsTotal"].as_u64().unwrap_or(0) as u32,
         tests: result["numberTestsTotal"].as_u64().unwrap_or(0) as u32,
@@ -163,7 +164,75 @@ fn strip_position(error: &str) -> &str {
     }
 }
 
-pub fn render_result(title: &str, envelope: &Value) -> (bool, String) {
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutputLink {
+    pub line_text: String,
+    pub path: PathBuf,
+    pub row: u32,
+    pub column: u32,
+}
+
+fn relative(path: &str, root: &Path) -> String {
+    Path::new(path).strip_prefix(root).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned())
+}
+
+fn primary_path(file: &Value) -> Option<&str> {
+    file["filePath"].as_str()
+}
+
+/// `sf` reports a class and its `-meta.xml` as separate rows; they are one component.
+fn merge_components(files: &[&Value]) -> Vec<Value> {
+    let mut merged: Vec<Value> = Vec::new();
+    for file in files {
+        let key = |f: &Value| (f["type"].clone(), f["fullName"].clone(), f["state"].clone());
+        match merged.iter_mut().find(|m| key(m) == key(file)) {
+            Some(existing) => {
+                let existing_is_meta = primary_path(existing).is_some_and(|p| p.ends_with("-meta.xml"));
+                let incoming_is_meta = primary_path(file).is_some_and(|p| p.ends_with("-meta.xml"));
+                if existing_is_meta && !incoming_is_meta {
+                    *existing = (*file).clone();
+                }
+            }
+            None => merged.push((*file).clone()),
+        }
+    }
+    merged
+}
+
+fn failure_line(file: &Value) -> String {
+    let kind = file["type"].as_str().unwrap_or("");
+    let name = file["fullName"].as_str().unwrap_or("");
+    let message = file["error"].as_str().map(strip_position).unwrap_or("failed");
+    match (file["lineNumber"].as_u64(), file["columnNumber"].as_u64()) {
+        (Some(line), Some(column)) => format!("{kind} {name}  {line}:{column}  {message}"),
+        (Some(line), None) => format!("{kind} {name}  {line}  {message}"),
+        _ => format!("{kind} {name}  {message}"),
+    }
+}
+
+pub fn failure_links(envelope: &Value, root: &Path) -> Vec<OutputLink> {
+    let files: Vec<&Value> = envelope["result"]["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|file| file["state"].as_str() == Some("Failed"))
+        .collect();
+    merge_components(&files)
+        .iter()
+        .filter_map(|file| {
+            let path = PathBuf::from(primary_path(file)?);
+            let path = if path.is_absolute() { path } else { root.join(path) };
+            Some(OutputLink {
+                line_text: failure_line(file),
+                path,
+                row: file["lineNumber"].as_u64().unwrap_or(1) as u32,
+                column: file["columnNumber"].as_u64().unwrap_or(1) as u32,
+            })
+        })
+        .collect()
+}
+
+pub fn render_result(title: &str, envelope: &Value, root: &Path) -> (bool, String) {
     let mut lines = vec![title.to_string()];
     let result = &envelope["result"];
     let success = envelope["status"].as_i64() == Some(0);
@@ -186,27 +255,22 @@ pub fn render_result(title: &str, envelope: &Value) -> (bool, String) {
     let (failed, others): (Vec<&Value>, Vec<&Value>) = files
         .iter()
         .partition(|file| file["state"].as_str() == Some("Failed"));
-    for file in others {
+    for file in merge_components(&others) {
         lines.push(format!(
             "{:<9} {} {}  {}",
             file["state"].as_str().unwrap_or(""),
             file["type"].as_str().unwrap_or(""),
             file["fullName"].as_str().unwrap_or(""),
-            file["filePath"].as_str().unwrap_or("")
+            relative(file["filePath"].as_str().unwrap_or(""), root)
         ));
     }
+    let failed = merge_components(&failed);
     if !failed.is_empty() {
         lines.push(String::new());
         lines.push("Failures:".to_string());
     }
-    for file in failed {
-        let path = file["filePath"].as_str().unwrap_or_else(|| file["fullName"].as_str().unwrap_or(""));
-        let message = file["error"].as_str().map(strip_position).unwrap_or("failed");
-        match (file["lineNumber"].as_u64(), file["columnNumber"].as_u64()) {
-            (Some(line), Some(column)) => lines.push(format!("{path}:{line}:{column} {message}")),
-            (Some(line), None) => lines.push(format!("{path}:{line} {message}")),
-            _ => lines.push(format!("{path} {message}")),
-        }
+    for file in &failed {
+        lines.push(failure_line(file));
     }
     for failure in result["details"]["runTestResult"]["failures"].as_array().into_iter().flatten() {
         lines.push(format!(
@@ -350,6 +414,7 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
         text: format!("{title}\nError: {error}"),
         diffs: Vec::new(),
         summary: None,
+        ..Default::default()
     };
     let failed_with_summary = |title: &str, error: anyhow::Error| JobOutput {
         summary: Some(RunSummary { failures: error.to_string(), ..Default::default() }),
@@ -364,7 +429,8 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
             );
             match run(deploy_args(&keys, &options, &username)).await {
                 Ok(envelope) => JobOutput {
-                    text: render_result(&title, &envelope).1,
+                    text: render_result(&title, &envelope, &root).1,
+                    links: failure_links(&envelope, &root),
                     diffs: Vec::new(),
                     summary: Some(summarize(&envelope)),
                 },
@@ -375,7 +441,8 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
             let title = format!("Quick deploying validation {job_id} to {username}");
             match run(quick_deploy_args(&job_id, &username)).await {
                 Ok(envelope) => JobOutput {
-                    text: render_result(&title, &envelope).1,
+                    text: render_result(&title, &envelope, &root).1,
+                    links: failure_links(&envelope, &root),
                     diffs: Vec::new(),
                     summary: Some(summarize(&envelope)),
                 },
@@ -389,21 +456,21 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                 keys.len()
             );
             match run(delete_args(&keys, &username, check_only)).await {
-                Ok(envelope) => JobOutput { text: render_result(&title, &envelope).1, diffs: Vec::new(), summary: None },
+                Ok(envelope) => JobOutput { text: render_result(&title, &envelope, &root).1, diffs: Vec::new(), summary: None, ..Default::default() },
                 Err(error) => failed(&title, error),
             }
         }
         Job::Push { username } => {
             let title = "Pushing metadata with source tracking";
             match run(tracking_args("deploy", username.as_deref())).await {
-                Ok(envelope) => JobOutput { text: render_result(title, &envelope).1, diffs: Vec::new(), summary: None },
+                Ok(envelope) => JobOutput { text: render_result(title, &envelope, &root).1, diffs: Vec::new(), summary: None, ..Default::default() },
                 Err(error) => failed(title, error),
             }
         }
         Job::Pull { username } => {
             let title = "Pulling metadata with source tracking";
             match run(tracking_args("retrieve", username.as_deref())).await {
-                Ok(envelope) => JobOutput { text: render_result(title, &envelope).1, diffs: Vec::new(), summary: None },
+                Ok(envelope) => JobOutput { text: render_result(title, &envelope, &root).1, diffs: Vec::new(), summary: None, ..Default::default() },
                 Err(error) => failed(title, error),
             }
         }
@@ -425,12 +492,12 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                             }
                         }
                     }
-                    let mut text = render_result(&title, &envelope).1;
+                    let mut text = render_result(&title, &envelope, &root).1;
                     for line in moved {
                         text.push('\n');
                         text.push_str(&line);
                     }
-                    JobOutput { text, diffs: Vec::new(), summary: None }
+                    JobOutput { text, diffs: Vec::new(), summary: None, ..Default::default() }
                 }
                 Err(error) => failed(&title, error),
             }
@@ -443,7 +510,7 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                 Ok(envelope) => {
                     let retrieved: Vec<PathBuf> = result_files(&envelope).into_iter().map(|(_, path)| path).collect();
                     let plan = plan_merge(&root, &package_dirs, &output_dir, &retrieved, &source_root);
-                    let mut text = render_result(&title, &envelope).1;
+                    let mut text = render_result(&title, &envelope, &root).1;
                     text.push_str(&format!("\n\n{} differ, {} unchanged, {} added", plan.diffs.len(), plan.unchanged, plan.added.len()));
                     for (local, _) in &plan.diffs {
                         text.push_str(&format!("\nDiff: {}", local.display()));
@@ -451,7 +518,7 @@ pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
                     for added in &plan.added {
                         text.push_str(&format!("\nAdded: {}", added.display()));
                     }
-                    JobOutput { text, diffs: plan.diffs, summary: None }
+                    JobOutput { text, diffs: plan.diffs, summary: None, ..Default::default() }
                 }
                 Err(error) => failed(&title, error),
             }
@@ -533,25 +600,37 @@ mod tests {
 
     #[test]
     fn failed_deploy_lists_file_line_column() {
-        let (success, text) = render_result("t", &fixture("deploy_failed.json"));
+        let (success, text) = render_result("t", &fixture("deploy_failed.json"), Path::new("/Users/apytel/Projects/scratch/zed-sf-playground"));
         assert!(!success);
-        assert!(text.contains("force-app/main/default/classes/ZedHello.cls:3:9 Illegal conversion from Integer to String"));
+        assert!(text.contains("\nApexClass ZedHello  3:9  Illegal conversion from Integer to String"));
         assert!(!text.contains("(3:9)"));
         assert!(text.contains("Components: 0/1 deployed, 1 with errors"));
     }
 
     #[test]
+    fn failure_link_points_at_the_class_line_and_column() {
+        let root = Path::new("/Users/apytel/Projects/scratch/zed-sf-playground");
+        let links = failure_links(&fixture("deploy_failed.json"), root);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].line_text, "ApexClass ZedHello  3:9  Illegal conversion from Integer to String");
+        assert_eq!(links[0].path, root.join("force-app/main/default/classes/ZedHello.cls"));
+        assert_eq!((links[0].row, links[0].column), (3, 9));
+    }
+
+    #[test]
     fn successful_deploy_lists_files() {
-        let (success, text) = render_result("t", &fixture("deploy_ok.json"));
+        let (success, text) = render_result("t", &fixture("deploy_ok.json"), Path::new("/Users/apytel/Projects/scratch/zed-sf-playground"));
         assert!(success);
-        assert!(text.contains("Created   ApexClass ZedHello"));
+        assert!(text.contains("Created   ApexClass ZedHello  force-app/main/default/classes/ZedHello.cls\n"));
+        assert_eq!(text.matches("ApexClass ZedHello").count(), 1);
+        assert!(!text.contains("/Users/"));
         assert!(!text.contains("Failures"));
     }
 
     #[test]
     fn error_without_result_shows_message() {
         let envelope = serde_json::json!({"status": 1, "message": "No authorization"});
-        assert_eq!(render_result("t", &envelope), (false, "t\nError: No authorization".to_string()));
+        assert_eq!(render_result("t", &envelope, Path::new("/")), (false, "t\nError: No authorization".to_string()));
     }
 
     #[test]

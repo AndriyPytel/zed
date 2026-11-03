@@ -15860,6 +15860,7 @@ name = "salesforce_ui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "apex_assist",
  "chrono",
  "collections",
  "editor",

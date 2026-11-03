@@ -16,6 +16,7 @@ pub mod query_result;
 pub mod record_id;
 pub mod scope;
 mod new_component;
+mod output_links;
 mod scope_modal;
 pub mod results_table;
 pub mod sf;

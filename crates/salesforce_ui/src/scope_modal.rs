@@ -139,6 +139,9 @@ pub fn start_job_then(
                     editor.set_read_only(true);
                 })
                 .log_err();
+            let (links, link_workspace, link_editor) = (output.links, workspace.clone(), editor.clone());
+            cx.update(|window, cx| crate::output_links::install(&link_editor, link_workspace, links, window, cx))
+                .log_err();
             for (local, retrieved) in output.diffs {
                 let weak = workspace.clone();
                 workspace

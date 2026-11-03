@@ -108,6 +108,18 @@ impl AnonymousApexPanel {
             editor.set_placeholder_text("Enter anonymous Apex", window, cx);
             editor
         });
+        let org = self.org.downgrade();
+        apex_assist::attach(
+            &editor,
+            self.project.clone(),
+            apex_assist::Flavour::Apex,
+            move |cx| {
+                let org = org.upgrade()?;
+                let org = org.read(cx).selected()?;
+                Some(org.alias.clone().unwrap_or_else(|| org.username.clone()))
+            },
+            cx,
+        );
         let log = cx.new(|cx| LogView::new(window, cx));
         let links = cx.subscribe(&log, |this, _, event, cx| {
             let LogEvent::OpenId(id) = event;
