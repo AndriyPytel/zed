@@ -17,8 +17,8 @@ use agent_ui::threads_archive_view::{
 };
 use agent_ui::{
     AcpThreadImportOnboarding, Agent, AgentPanel, AgentPanelEvent, AgentThreadSource,
-    ArchiveSelectedThread, ConversationItem, CrossChannelImportOnboarding, DEFAULT_THREAD_TITLE, NewTerminalThread,
-    NewThread, RenameSelectedThread, TerminalId, ThreadId, ThreadImportModal,
+    ArchiveSelectedThread, ConversationItem, CrossChannelImportOnboarding, DEFAULT_THREAD_TITLE,
+    NewTerminalThread, NewThread, RenameSelectedThread, TerminalId, ThreadId, ThreadImportModal,
     ThreadTitleRegenerationResult, channels_with_threads, import_threads_from_other_channels,
 };
 use agent_ui::{MessageEditorEvent, StateChange, thread_worktree_archive};
@@ -213,6 +213,7 @@ struct ActiveThreadInfo {
     is_background: bool,
     is_title_generating: bool,
     diff_stats: DiffStats,
+    cost: Option<SharedString>,
     subagents: Vec<RlmSubagent>,
 }
 
@@ -367,6 +368,7 @@ struct ThreadEntry {
     highlight_positions: Vec<usize>,
     worktrees: Vec<ThreadItemWorktreeInfo>,
     diff_stats: DiffStats,
+    cost: Option<SharedString>,
     subagents: Vec<RlmSubagent>,
 }
 
@@ -394,6 +396,7 @@ impl ThreadEntry {
         self.is_background = info.is_background;
         self.is_title_generating = info.is_title_generating;
         self.diff_stats = info.diff_stats;
+        self.cost = info.cost.clone();
         self.subagents = info.subagents.clone();
     }
 }
@@ -1281,10 +1284,7 @@ impl Sidebar {
             return false;
         }
 
-        if let Some(terminal_id) = panel
-            .active_terminal_id()
-            .filter(|_| center_view.is_none())
-        {
+        if let Some(terminal_id) = panel.active_terminal_id().filter(|_| center_view.is_none()) {
             self.active_entry = Some(ActiveEntry::Terminal {
                 terminal_id,
                 workspace: active_workspace,
@@ -1672,6 +1672,7 @@ impl Sidebar {
                             highlight_positions: Vec::new(),
                             worktrees,
                             diff_stats: DiffStats::default(),
+                            cost: None,
                             subagents: Vec::new(),
                         })
                     };
@@ -2149,11 +2150,9 @@ impl Sidebar {
                 SubagentRow::Header { .. } => {
                     EntryShape::Subagent(entry.parent_thread_id, None, None)
                 }
-                SubagentRow::Child(s) => EntryShape::Subagent(
-                    entry.parent_thread_id,
-                    Some(s.id.clone()),
-                    Some(s.status),
-                ),
+                SubagentRow::Child(s) => {
+                    EntryShape::Subagent(entry.parent_thread_id, Some(s.id.clone()), Some(s.status))
+                }
             },
         })
     }
@@ -2332,8 +2331,7 @@ impl Sidebar {
         let (label, leading): (SharedString, AnyElement) = match &entry.row {
             SubagentRow::Header { count, collapsed } => (
                 format!("{count} subagent{}", if *count == 1 { "" } else { "s" }).into(),
-                Disclosure::new(("subagents-disclosure", ix), !*collapsed)
-                    .into_any_element(),
+                Disclosure::new(("subagents-disclosure", ix), !*collapsed).into_any_element(),
             ),
             SubagentRow::Child(subagent) => {
                 let color = match subagent.status {
@@ -3765,9 +3763,11 @@ impl Sidebar {
         match &entry.row {
             SubagentRow::Header { collapsed, .. } => {
                 if *collapsed {
-                    self.collapsed_subagent_parents.remove(&entry.parent_thread_id);
+                    self.collapsed_subagent_parents
+                        .remove(&entry.parent_thread_id);
                 } else {
-                    self.collapsed_subagent_parents.insert(entry.parent_thread_id);
+                    self.collapsed_subagent_parents
+                        .insert(entry.parent_thread_id);
                 }
                 self.update_entries(cx);
             }
@@ -4537,12 +4537,14 @@ impl Sidebar {
         // Find the group header for the current selection.
         let header_ix = match self.contents.entries.get(ix) {
             Some(ListEntry::ProjectHeader { .. }) => Some(ix),
-            Some(ListEntry::Thread(_) | ListEntry::Terminal(_) | ListEntry::Subagent(_)) => (0..ix).rev().find(|&i| {
-                matches!(
-                    self.contents.entries.get(i),
-                    Some(ListEntry::ProjectHeader { .. })
-                )
-            }),
+            Some(ListEntry::Thread(_) | ListEntry::Terminal(_) | ListEntry::Subagent(_)) => {
+                (0..ix).rev().find(|&i| {
+                    matches!(
+                        self.contents.entries.get(i),
+                        Some(ListEntry::ProjectHeader { .. })
+                    )
+                })
+            }
             None => None,
         };
 
@@ -6449,7 +6451,11 @@ impl Sidebar {
         let timestamp: SharedString = if is_empty_draft {
             SharedString::default()
         } else {
-            format_history_entry_timestamp(Self::thread_display_time(&thread.metadata)).into()
+            let time = format_history_entry_timestamp(Self::thread_display_time(&thread.metadata));
+            match &thread.cost {
+                Some(cost) => format!("{cost}   {time}").into(),
+                None => time.into(),
+            }
         };
 
         let is_remote = thread.workspace.is_remote(cx);
@@ -7618,6 +7624,7 @@ impl Sidebar {
     }
 
     fn render_sessions_title(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.weak_entity();
         h_flex()
             .px_2()
             .py_1()
@@ -7626,14 +7633,32 @@ impl Sidebar {
             .border_color(cx.theme().colors().border_variant)
             .child(Label::new("Agent Sessions").size(LabelSize::Small))
             .child(
-                Button::new("new-session", "New Session")
-                    .start_icon(Icon::new(IconName::Plus).size(IconSize::Small))
-                    .label_size(LabelSize::Small)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(workspace) = this.active_workspace(cx) {
-                            this.create_new_entry(&workspace, window, cx);
-                        }
-                    })),
+                h_flex()
+                    .child(
+                        Button::new("new-session", "New Session")
+                            .start_icon(Icon::new(IconName::Menu).size(IconSize::Small))
+                            .label_size(LabelSize::Small)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Some(workspace) = this.active_workspace(cx) {
+                                    this.create_new_entry(&workspace, window, cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        PopoverMenu::new("new-session-agent-menu")
+                            .trigger(
+                                IconButton::new("new-session-agents", IconName::ChevronDown)
+                                    .icon_size(IconSize::Small),
+                            )
+                            .anchor(gpui::Anchor::TopRight)
+                            .menu(move |window, cx| {
+                                let workspace = this
+                                    .read_with(cx, |sidebar, cx| sidebar.active_workspace(cx))
+                                    .ok()
+                                    .flatten()?;
+                                Some(AgentPanel::new_session_agent_menu(workspace, window, cx))
+                            }),
+                    ),
             )
     }
 
@@ -7733,6 +7758,14 @@ impl Sidebar {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_archive(&ToggleThreadHistory, window, cx);
                     })),
+            )
+            .child(
+                Button::new("sidebar-settings", "Settings")
+                    .start_icon(Icon::new(IconName::Settings).size(IconSize::Small))
+                    .label_size(LabelSize::Small)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(zed_actions::agent::OpenSettings.boxed_clone(), cx);
+                    }),
             )
             .child(div().flex_1())
             .child(self.render_recent_projects_button(cx))
@@ -8281,6 +8314,15 @@ impl Render for Sidebar {
     }
 }
 
+fn format_session_cost(cost: &acp_thread::SessionCost) -> SharedString {
+    let symbol = if cost.currency.as_ref() == "USD" {
+        "$".to_string()
+    } else {
+        format!("{} ", cost.currency)
+    };
+    format!("{symbol}{:.2}", cost.amount).into()
+}
+
 fn all_thread_infos_for_workspace(
     workspace: &Entity<Workspace>,
     cx: &App,
@@ -8335,6 +8377,7 @@ fn all_thread_infos_for_workspace(
                 is_background,
                 is_title_generating,
                 diff_stats,
+                cost: thread.cost().map(format_session_cost),
                 subagents: thread.rlm_subagents().to_vec(),
             })
         });

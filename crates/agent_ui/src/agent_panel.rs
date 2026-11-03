@@ -2047,6 +2047,110 @@ impl AgentPanel {
         }
     }
 
+    pub fn open_new_thread_with_agent(
+        &mut self,
+        agent: Agent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.has_open_project(cx)
+            || (self.project.read(cx).is_via_collab() && !agent.is_native())
+        {
+            return;
+        }
+        self.set_selected_agent_and_persist(agent, cx);
+        self.open_new_thread_in_tab(AgentThreadSource::Sidebar, window, cx);
+    }
+
+    pub fn new_session_agent_menu(
+        workspace: Entity<Workspace>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<ContextMenu> {
+        let project = workspace.read(cx).project().clone();
+        let is_via_collab = project.read(cx).is_via_collab();
+        let selected_agent = workspace
+            .read(cx)
+            .panel::<AgentPanel>(cx)
+            .map(|panel| panel.read(cx).selected_agent.clone());
+        let weak_workspace = workspace.downgrade();
+        let open_with = move |agent: Agent| {
+            let weak_workspace = weak_workspace.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let Some(workspace) = weak_workspace.upgrade() else {
+                    return;
+                };
+                workspace.update(cx, |workspace, cx| {
+                    if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
+                        panel.update(cx, |panel, cx| {
+                            panel.open_new_thread_with_agent(agent.clone(), window, cx);
+                        });
+                    }
+                });
+            }
+        };
+
+        ContextMenu::build(window, cx, |menu, _window, cx| {
+            let store = project.read(cx).agent_server_store().read(cx);
+            let registry_store = project::AgentRegistryStore::try_global(cx);
+            let registry_store = registry_store.as_ref().map(|s| s.read(cx));
+
+            let mut menu = menu.item(
+                ContextMenuEntry::new("Zed Agent")
+                    .icon(IconName::ZedAgent)
+                    .icon_color(Color::Muted)
+                    .toggleable(
+                        IconPosition::End,
+                        selected_agent.as_ref() == Some(&Agent::NativeAgent),
+                    )
+                    .handler(open_with(Agent::NativeAgent)),
+            );
+
+            let agents = store
+                .external_agents()
+                .map(|id| {
+                    let name = store
+                        .agent_display_name(id)
+                        .or_else(|| {
+                            registry_store
+                                .and_then(|store| store.agent(id))
+                                .map(|a| a.name().clone())
+                        })
+                        .unwrap_or_else(|| id.0.clone());
+                    (id.clone(), name)
+                })
+                .sorted_unstable_by_key(|(_, name)| name.to_lowercase())
+                .collect::<Vec<_>>();
+
+            for (id, name) in agents {
+                let icon_path = store.agent_icon(&id).or_else(|| {
+                    registry_store
+                        .and_then(|store| store.agent(&id))
+                        .and_then(|a| a.icon_path().cloned())
+                });
+                let entry = ContextMenuEntry::new(name);
+                let entry = match icon_path {
+                    Some(path) => entry.custom_icon_svg(path),
+                    None => entry.icon(IconName::Sparkle),
+                };
+                let is_default = selected_agent == Some(Agent::Custom { id: id.clone() });
+                menu = menu.item(
+                    entry
+                        .icon_color(Color::Muted)
+                        .toggleable(IconPosition::End, is_default)
+                        .disabled(is_via_collab)
+                        .handler(open_with(Agent::Custom { id })),
+                );
+            }
+            menu.separator().item(
+                ContextMenuEntry::new("Manage Agents…")
+                    .icon(IconName::Plus)
+                    .icon_color(Color::Muted)
+                    .action(Box::new(zed_actions::agent::OpenSettings)),
+            )
+        })
+    }
+
     pub fn new_terminal(
         &mut self,
         workspace: Option<&Workspace>,

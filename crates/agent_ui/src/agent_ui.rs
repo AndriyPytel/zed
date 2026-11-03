@@ -8,8 +8,8 @@ mod buffer_codegen;
 mod completion_provider;
 mod config_options;
 mod context;
-mod conversation_item;
 mod context_server_configuration;
+mod conversation_item;
 pub(crate) mod conversation_view;
 mod diagnostics;
 pub mod draft_prompt_store;
@@ -86,8 +86,8 @@ pub use crate::inline_assistant::InlineAssistant;
 pub use crate::message_editor::MessageEditorEvent;
 pub use crate::thread_metadata_store::ThreadId;
 pub use agent_diff::{AgentDiffPane, AgentDiffToolbar};
-pub use conversation_view::open_markdown_in_workspace;
 pub use conversation_item::ConversationItem;
+pub use conversation_view::open_markdown_in_workspace;
 pub use conversation_view::{ConversationView, StateChange};
 pub use external_source_prompt::ExternalSourcePrompt;
 pub(crate) use mode_selector::ModeSelector;
@@ -110,7 +110,11 @@ pub(crate) fn resolve_agent_image(
         ))));
     }
 
-    let path = Path::new(dest_url);
+    let file_path = dest_url
+        .starts_with("file://")
+        .then(|| url::Url::parse(dest_url).ok()?.to_file_path().ok())
+        .flatten();
+    let path = file_path.as_deref().unwrap_or(Path::new(dest_url));
     if path.is_absolute() && path.exists() {
         return Some(ImageSource::Resource(Resource::Path(Arc::from(path))));
     }

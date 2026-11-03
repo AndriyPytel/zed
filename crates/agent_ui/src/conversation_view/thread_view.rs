@@ -5687,6 +5687,8 @@ impl ThreadView {
         let input_max_label = crate::humanize_token_count(max_input_tokens);
         let output_max_label = crate::humanize_token_count(max_output_tokens);
 
+        let usage_text = format!("{used} / {max}");
+
         let build_tooltip = {
             move |_window: &mut Window, cx: &mut App| {
                 let percentage = percentage.clone();
@@ -5787,6 +5789,12 @@ impl ThreadView {
                     .id("circular_progress_tokens")
                     .mt_px()
                     .mr_1()
+                    .gap_1()
+                    .child(
+                        Label::new(usage_text)
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    )
                     .child(
                         CircularProgress::new(
                             usage.used_tokens as f32,
