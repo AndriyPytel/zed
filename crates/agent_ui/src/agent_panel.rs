@@ -5280,7 +5280,7 @@ impl Panel for AgentPanel {
         self.is_active = active;
         if active {
             self.ensure_thread_initialized(window, cx);
-            self.redirect_dock_to_tab(window, cx);
+            cx.defer_in(window, |this, window, cx| this.redirect_dock_to_tab(window, cx));
         }
     }
 
