@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use settings::{Settings, SettingsStore, TerminalDockPosition};
 use std::sync::Arc;
 use ui::{
-    ContextMenu, CountBadge, Divider, DividerColor, IconButton, Tooltip, prelude::*,
+    ContextMenu, CountBadge, Divider, DividerColor, IconButton, IconButtonShape, SelectableButton,
+    TintColor, Tooltip, prelude::*,
     right_click_menu,
 };
 use util::ResultExt as _;
@@ -1550,9 +1551,17 @@ impl Render for PanelButtons {
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
                                 .icon_size(if vertical {
-                                    IconSize::Medium
+                                    IconSize::Custom(rems_from_px(20.))
                                 } else {
                                     IconSize::Small
+                                })
+                                .when(vertical, |button| {
+                                    button
+                                        .shape(IconButtonShape::Square)
+                                        .size(ButtonSize::Large)
+                                        .icon_color(Color::Default)
+                                        .selected_icon_color(Color::Default)
+                                        .selected_style(ButtonStyle::Tinted(TintColor::Accent))
                                 })
                                 .toggle_state(is_active_button)
                                 .tab_index(0isize)
@@ -1596,7 +1605,7 @@ impl Render for PanelButtons {
             }
         };
         let container = if vertical {
-            v_flex().gap_1().py_1().items_center()
+            v_flex().gap_1p5().py_1p5().items_center()
         } else {
             h_flex().gap_1()
         };
@@ -1604,12 +1613,13 @@ impl Render for PanelButtons {
         container
             .when(
                 has_buttons
+                    && !vertical
                     && (dock.position == DockPosition::Bottom
                         || dock.position == DockPosition::Right),
                 |this| this.child(divider()),
             )
             .children(buttons)
-            .when(has_buttons && dock.position == DockPosition::Left, |this| {
+            .when(has_buttons && !vertical && dock.position == DockPosition::Left, |this| {
                 this.child(divider())
             })
     }
