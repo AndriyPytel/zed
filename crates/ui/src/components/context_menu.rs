@@ -1825,7 +1825,8 @@ impl ContextMenu {
             h_flex()
                 .gap_1p5()
                 .when(
-                    *icon_position == IconPosition::Start && toggle.is_none(),
+                    *icon_position == IconPosition::Start
+                        && toggle.is_none_or(|(position, _)| position == IconPosition::End),
                     |flex| {
                         flex.child(
                             Icon::from_path(custom_path.clone())
@@ -1847,7 +1848,8 @@ impl ContextMenu {
             h_flex()
                 .gap_1p5()
                 .when(
-                    *icon_position == IconPosition::Start && toggle.is_none(),
+                    *icon_position == IconPosition::Start
+                        && toggle.is_none_or(|(position, _)| position == IconPosition::End),
                     |flex| {
                         flex.child(
                             Icon::from_external_svg(custom_icon_svg.clone())
@@ -1869,7 +1871,8 @@ impl ContextMenu {
             h_flex()
                 .gap_1p5()
                 .when(
-                    *icon_position == IconPosition::Start && toggle.is_none(),
+                    *icon_position == IconPosition::Start
+                        && toggle.is_none_or(|(position, _)| position == IconPosition::End),
                     |flex| flex.child(Icon::new(*icon_name).size(*icon_size).color(icon_color)),
                 )
                 .child(Label::new(label.clone()).color(label_color).truncate())
@@ -2014,8 +2017,11 @@ impl ContextMenu {
                         let contents = div()
                             .flex_none()
                             .child(
-                                Icon::new(icon.unwrap_or(IconName::Check))
-                                    .color(icon_color)
+                                Icon::new(match position {
+                                    IconPosition::Start => icon.unwrap_or(IconName::Check),
+                                    IconPosition::End => IconName::Check,
+                                })
+                                .color(icon_color)
                                     .size(*icon_size),
                             )
                             .when(!toggled, |contents| contents.invisible());

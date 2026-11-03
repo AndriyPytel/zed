@@ -30,6 +30,7 @@ pub enum Kind {
     Aura,
     VisualforcePage,
     VisualforceComponent,
+    StaticResource,
 }
 
 impl Kind {
@@ -42,6 +43,7 @@ impl Kind {
             Kind::Aura => "New Aura Component",
             Kind::VisualforcePage => "New Visualforce Page",
             Kind::VisualforceComponent => "New Visualforce Component",
+            Kind::StaticResource => "New Static Resource",
         }
     }
 
@@ -53,6 +55,7 @@ impl Kind {
             Kind::Aura => "aura",
             Kind::VisualforcePage => "pages",
             Kind::VisualforceComponent => "components",
+            Kind::StaticResource => "staticresources",
         }
     }
 
@@ -65,12 +68,13 @@ impl Kind {
             Kind::Aura => vec!["lightning", "component", "--type", "aura"],
             Kind::VisualforcePage => vec!["visualforce", "page", "--label", name],
             Kind::VisualforceComponent => vec!["visualforce", "component", "--label", name],
+            Kind::StaticResource => vec!["static-resource"],
         }
         .into_iter()
         .map(String::from)
         .collect();
         args.splice(0..0, ["template", "generate"].map(String::from));
-        for event in events {
+        for event in events.iter().filter(|_| self == Kind::ApexTrigger) {
             args.extend(["--event".to_string(), (*event).to_string()]);
         }
         args.extend(["--name", name, "--output-dir", output_dir, "--json"].map(String::from));
@@ -335,6 +339,8 @@ mod tests {
             args.join(" "),
             "template generate apex trigger --sobject Account --event before insert --event after update --name T --output-dir /o --json"
         );
+        let class = Kind::ApexClass.generator("C", "", &["before insert"], "/o").join(" ");
+        assert_eq!(class, "template generate apex class --name C --output-dir /o --json");
         let page = Kind::VisualforcePage.generator("P", "", &[], "/o").join(" ");
         assert_eq!(page, "template generate visualforce page --label P --name P --output-dir /o --json");
     }

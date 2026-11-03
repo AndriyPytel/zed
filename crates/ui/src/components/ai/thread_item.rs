@@ -270,12 +270,6 @@ impl RenderOnce for ThreadItem {
         let hover_bg = apparent_bg.blend(color.ghost_element_hover);
         let active_bg = apparent_bg.blend(color.ghost_element_active);
 
-        let gradient_overlay = GradientFade::new(base_bg, hover_bg, active_bg)
-            .width(px(64.0))
-            .right(px(-10.0))
-            .gradient_stop(0.7)
-            .group_name("thread-item");
-
         let separator_color = Color::Custom(color.text_muted.opacity(0.4));
         let dot_separator = || {
             Label::new("•")
@@ -362,7 +356,7 @@ impl RenderOnce for ThreadItem {
         } else if self.title_generating {
             Label::new(title)
                 .color(Color::Muted)
-                .when(!opaque_window, |label| label.truncate())
+                .truncate()
                 .with_animation(
                     "generating-title",
                     Animation::new(Duration::from_secs(2))
@@ -374,12 +368,12 @@ impl RenderOnce for ThreadItem {
         } else if highlight_positions.is_empty() {
             Label::new(title)
                 .when_some(self.title_label_color, |label, color| label.color(color))
-                .when(!opaque_window, |label| label.truncate())
+                .truncate()
                 .into_any_element()
         } else {
             HighlightedLabel::new(title, highlight_positions)
                 .when_some(self.title_label_color, |label, color| label.color(color))
-                .when(!opaque_window, |label| label.truncate())
+                .truncate()
                 .into_any_element()
         };
 
@@ -424,8 +418,8 @@ impl RenderOnce for ThreadItem {
         let has_metadata = has_project_name
             || has_project_paths
             || has_worktree
-            || has_diff_stats
-            || has_timestamp;
+            || has_diff_stats;
+        let show_timestamp = has_timestamp && !(self.hovered && self.action_slot.is_some());
 
         v_flex()
             .id(self.id.clone())
@@ -462,8 +456,13 @@ impl RenderOnce for ThreadItem {
                             .child(icon)
                             .child(title_label),
                     )
-                    .when(self.is_truncated && opaque_window, |this| {
-                        this.child(gradient_overlay)
+                    .when(show_timestamp, |this| {
+                        this.child(
+                            Label::new(timestamp.clone())
+                                .size(LabelSize::Small)
+                                .color(Color::Muted)
+                                .flex_none(),
+                        )
                     })
                     .when(self.hovered, |this| {
                         this.when_some(self.action_slot, |this, slot| {
@@ -596,21 +595,11 @@ impl RenderOnce for ThreadItem {
                         )
                         .when(
                             (has_project_name || has_project_paths || has_worktree)
-                                && (has_diff_stats || has_timestamp),
+                                && has_diff_stats,
                             |this| this.child(dot_separator()),
                         )
                         .when(has_diff_stats, |this| {
                             this.child(DiffStat::new(diff_stat_id, added_count, removed_count))
-                        })
-                        .when(has_diff_stats && has_timestamp, |this| {
-                            this.child(dot_separator())
-                        })
-                        .when(has_timestamp, |this| {
-                            this.child(
-                                Label::new(timestamp.clone())
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            )
                         }),
                 )
             })

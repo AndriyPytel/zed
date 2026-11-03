@@ -7869,6 +7869,7 @@ impl Sidebar {
                 .child(
                     CircularProgress::new(max_percent, 100.0, px(14.0), cx)
                         .stroke_width(px(2.))
+                        .bg_color(cx.theme().colors().border)
                         .progress_color(ring_color),
                 ),
         );

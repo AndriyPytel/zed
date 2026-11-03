@@ -143,7 +143,7 @@ pub fn start_job_then(
                 let weak = workspace.clone();
                 workspace
                     .update_in(cx, |_, window, cx| {
-                        FileDiffView::open(local, retrieved, None, weak, window, cx).detach_and_log_err(cx);
+                        FileDiffView::open(retrieved, local, None, weak, window, cx).detach_and_log_err(cx);
                     })
                     .log_err();
             }
@@ -164,14 +164,14 @@ pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mu
             let message = match outcome {
                 Ok(Comparison::Differs(local, server)) => {
                     let weak = cx.entity().downgrade();
-                    FileDiffView::open(local, server, None, weak, window, cx).detach_and_log_err(cx);
+                    FileDiffView::open(server, local, None, weak, window, cx).detach_and_log_err(cx);
                     return;
                 }
                 Ok(Comparison::Identical) => "Identical to server".to_string(),
                 Ok(Comparison::NotOnServer) => "Not on server".to_string(),
                 Err(error) => error.to_string(),
             };
-            workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), message), cx);
+            workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), message).autohide(), cx);
         })
         .log_err();
     })

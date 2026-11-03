@@ -161,6 +161,9 @@ fn register_transfer_actions(workspace: &mut Workspace) {
     workspace.register_action(|workspace, action: &zed_actions::salesforce::NewVisualforceComponent, window, cx| {
         new_component::open(workspace, new_component::Kind::VisualforceComponent, action.directory.clone(), window, cx);
     });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::NewStaticResource, window, cx| {
+        new_component::open(workspace, new_component::Kind::StaticResource, action.directory.clone(), window, cx);
+    });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::NewApexTestClass, window, cx| {
         new_component::open(workspace, new_component::Kind::ApexTestClass, action.directory.clone(), window, cx);
     });
