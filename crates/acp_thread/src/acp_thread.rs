@@ -2730,6 +2730,8 @@ impl ContentBlock {
                 MarkdownOptions {
                     render_mermaid_diagrams: true,
                     render_metadata_blocks: true,
+                    parse_html: true,
+                    link_salesforce_ids: true,
                     ..Default::default()
                 },
                 cx,

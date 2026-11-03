@@ -1,7 +1,9 @@
 pub mod html;
+mod inline_html;
 mod mermaid;
 pub mod parser;
 mod path_range;
+pub mod record_id;
 mod selection;
 
 use base64::Engine as _;
@@ -526,6 +528,7 @@ pub struct MarkdownOptions {
     pub render_mermaid_diagrams: bool,
     pub parse_heading_slugs: bool,
     pub render_metadata_blocks: bool,
+    pub link_salesforce_ids: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1234,6 +1237,7 @@ impl Markdown {
         let should_render_mermaid_diagrams = self.options.render_mermaid_diagrams;
         let should_parse_heading_slugs = self.options.parse_heading_slugs;
         let should_parse_metadata_blocks = self.options.render_metadata_blocks;
+        let should_link_salesforce_ids = self.options.link_salesforce_ids;
         let language_registry = self.language_registry.clone();
         let fallback = self.fallback_code_block_language.clone();
 
@@ -1265,7 +1269,11 @@ impl Markdown {
                 should_parse_heading_slugs,
                 should_parse_metadata_blocks,
             );
-            let events = parsed.events;
+            let events = if should_link_salesforce_ids {
+                record_id::link_record_ids(&source, parsed.events)
+            } else {
+                parsed.events
+            };
             let language_names = parsed.language_names;
             let paths = parsed.language_paths;
             let root_block_starts = parsed.root_block_starts;
@@ -2618,7 +2626,14 @@ impl Element for MarkdownElement {
             }
         };
 
-        let (parsed_markdown, images, active_root_block, render_mermaid_diagrams, mermaid_state) = {
+        let (
+            parsed_markdown,
+            images,
+            active_root_block,
+            render_mermaid_diagrams,
+            mermaid_state,
+            parse_html,
+        ) = {
             let markdown = self.markdown.read(cx);
             (
                 markdown.parsed_markdown.clone(),
@@ -2626,8 +2641,10 @@ impl Element for MarkdownElement {
                 markdown.active_root_block,
                 markdown.options.render_mermaid_diagrams,
                 markdown.mermaid_state.clone(),
+                markdown.options.parse_html,
             )
         };
+        let mut inline_html_open = 0usize;
         let mut builder = MarkdownElementBuilder::new(
             &self.style.container_style,
             self.style.base_text_style.clone(),
@@ -3332,6 +3349,48 @@ impl Element for MarkdownElement {
                     if html.trim_end().starts_with("</code>") {
                         builder.pop_text_style();
                         continue;
+                    }
+                    if parse_html && let Some(tag) = inline_html::parse_inline_tag(html) {
+                        if tag.name == "img" {
+                            let source = tag.attrs.get("src").and_then(|src| {
+                                self.image_resolver
+                                    .as_ref()
+                                    .and_then(|resolve| resolve(src, cx))
+                            });
+                            if let Some(source) = source {
+                                let dimension = |name: &str| {
+                                    tag.attrs
+                                        .get(name)
+                                        .and_then(|value| {
+                                            value.trim_end_matches("px").parse::<f32>().ok()
+                                        })
+                                        .map(|value| px(value).into())
+                                };
+                                self.push_markdown_image(
+                                    &mut builder,
+                                    range,
+                                    source,
+                                    tag.attrs["src"].clone().into(),
+                                    tag.attrs.get("alt").cloned().map(Into::into),
+                                    dimension("width"),
+                                    dimension("height"),
+                                );
+                            }
+                            continue;
+                        }
+                        if tag.is_stripped() {
+                            continue;
+                        }
+                        if tag.is_styling() {
+                            if !tag.closing {
+                                builder.push_text_style(tag.text_style());
+                                inline_html_open += 1;
+                            } else if inline_html_open > 0 {
+                                builder.pop_text_style();
+                                inline_html_open -= 1;
+                            }
+                            continue;
+                        }
                     }
                     builder.push_text(&parsed_markdown.source[range.clone()], range.clone());
                 }

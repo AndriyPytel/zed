@@ -469,7 +469,16 @@ impl MarkdownElement {
     }
 }
 
-fn apply_html_highlight_style(refinement: &mut TextStyleRefinement, style: &HtmlHighlightStyle) {
+pub(crate) fn apply_html_highlight_style(
+    refinement: &mut TextStyleRefinement,
+    style: &HtmlHighlightStyle,
+) {
+    if let Some(color) = style.color {
+        refinement.color = Some(gpui::rgba(color).into());
+    }
+    if let Some(background) = style.background {
+        refinement.background_color = Some(gpui::rgba(background).into());
+    }
     if style.weight != FontWeight::default() {
         refinement.font_weight = Some(style.weight);
     }

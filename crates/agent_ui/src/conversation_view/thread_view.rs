@@ -13680,6 +13680,12 @@ pub(crate) fn open_link(
         return;
     };
 
+    if let Some(id) = url.strip_prefix(crate::salesforce_record_link::SCHEME) {
+        let project = workspace.read(cx).project().clone();
+        crate::salesforce_record_link::open_record(id, &project, cx);
+        return;
+    }
+
     let path_style = workspace.read(cx).path_style(cx);
     let path_url = url
         .strip_prefix('`')

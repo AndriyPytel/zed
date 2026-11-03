@@ -140,6 +140,8 @@ pub(crate) struct HtmlHighlightStyle {
     pub weight: FontWeight,
     pub link: bool,
     pub oblique: bool,
+    pub color: Option<u32>,
+    pub background: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -263,7 +265,10 @@ fn parse_html_node(
                 if let Some(image) = extract_image(source_range, attrs) {
                     elements.push(ParsedHtmlElement::Image(image));
                 }
-            } else if name.local == local_name!("p") {
+            } else if name.local == local_name!("p")
+                || (matches!(name.local, local_name!("div") | local_name!("span"))
+                    && !has_block_children(node))
+            {
                 let mut paragraph = HtmlParagraph::new();
                 parse_paragraph(
                     source_range,
@@ -434,11 +439,40 @@ fn parse_paragraph(
                 }
                 consume_paragraph(source_range, node, paragraph, highlights, links);
             } else {
+                if let Some(style) =
+                    html_style_from_html_styles(extract_styles_from_attributes(attrs))
+                {
+                    highlights.push(style);
+                }
                 consume_paragraph(source_range, node, paragraph, highlights, links);
             }
         }
         _ => {}
     }
+}
+
+fn has_block_children(node: &Node) -> bool {
+    node.children
+        .borrow()
+        .iter()
+        .any(|child| match &child.data {
+            NodeData::Element { name, .. } => matches!(
+                name.local,
+                local_name!("p")
+                    | local_name!("div")
+                    | local_name!("ul")
+                    | local_name!("ol")
+                    | local_name!("table")
+                    | local_name!("blockquote")
+                    | local_name!("h1")
+                    | local_name!("h2")
+                    | local_name!("h3")
+                    | local_name!("h4")
+                    | local_name!("h5")
+                    | local_name!("h6")
+            ),
+            _ => false,
+        })
 }
 
 fn consume_paragraph(
@@ -547,7 +581,9 @@ fn attr_value(attrs: &RefCell<Vec<Attribute>>, name: LocalName) -> Option<String
     })
 }
 
-fn html_style_from_html_styles(styles: HashMap<String, String>) -> Option<HtmlHighlightStyle> {
+pub(crate) fn html_style_from_html_styles(
+    styles: HashMap<String, String>,
+) -> Option<HtmlHighlightStyle> {
     let mut html_style = HtmlHighlightStyle::default();
 
     if let Some(text_decoration) = styles.get("text-decoration") {
@@ -590,11 +626,96 @@ fn html_style_from_html_styles(styles: HashMap<String, String>) -> Option<HtmlHi
         }
     }
 
+    html_style.color = styles.get("color").and_then(|value| parse_css_color(value));
+    html_style.background = styles
+        .get("background-color")
+        .or_else(|| styles.get("background"))
+        .and_then(|value| parse_css_color(value));
+
     if html_style != HtmlHighlightStyle::default() {
         Some(html_style)
     } else {
         None
     }
+}
+
+/// Returns `0xRRGGBBAA`. Accepts `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` and basic names.
+pub(crate) fn parse_css_color(value: &str) -> Option<u32> {
+    let value = value.trim().to_ascii_lowercase();
+    if let Some(hex) = value.strip_prefix('#') {
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        return match hex.len() {
+            3 => {
+                let digits = u32::from_str_radix(hex, 16).ok()?;
+                let (r, g, b) = ((digits >> 8) & 0xF, (digits >> 4) & 0xF, digits & 0xF);
+                Some((r * 17) << 24 | (g * 17) << 16 | (b * 17) << 8 | 0xFF)
+            }
+            6 => Some(u32::from_str_radix(hex, 16).ok()? << 8 | 0xFF),
+            8 => u32::from_str_radix(hex, 16).ok(),
+            _ => None,
+        };
+    }
+    if let Some(args) = value
+        .strip_prefix("rgba(")
+        .or_else(|| value.strip_prefix("rgb("))
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let parts: Vec<&str> = args
+            .split([',', ' ', '/'])
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts.len() < 3 || parts.len() > 4 {
+            return None;
+        }
+        let channel = |part: &str| -> Option<u32> {
+            match part.strip_suffix('%') {
+                Some(percent) => Some(
+                    (percent.parse::<f32>().ok()? * 2.55)
+                        .round()
+                        .clamp(0., 255.) as u32,
+                ),
+                None => Some(part.parse::<f32>().ok()?.round().clamp(0., 255.) as u32),
+            }
+        };
+        let alpha = match parts.get(3) {
+            Some(part) => match part.strip_suffix('%') {
+                Some(percent) => (percent.parse::<f32>().ok()? * 2.55)
+                    .round()
+                    .clamp(0., 255.) as u32,
+                None => (part.parse::<f32>().ok()? * 255.).round().clamp(0., 255.) as u32,
+            },
+            None => 0xFF,
+        };
+        return Some(
+            channel(parts[0])? << 24 | channel(parts[1])? << 16 | channel(parts[2])? << 8 | alpha,
+        );
+    }
+    let rgb: u32 = match value.as_str() {
+        "black" => 0x000000,
+        "white" => 0xFFFFFF,
+        "red" => 0xFF0000,
+        "green" => 0x008000,
+        "blue" => 0x0000FF,
+        "yellow" => 0xFFFF00,
+        "orange" => 0xFFA500,
+        "purple" => 0x800080,
+        "gray" | "grey" => 0x808080,
+        "silver" => 0xC0C0C0,
+        "pink" => 0xFFC0CB,
+        "brown" => 0xA52A2A,
+        "cyan" | "aqua" => 0x00FFFF,
+        "magenta" | "fuchsia" => 0xFF00FF,
+        "lime" => 0x00FF00,
+        "navy" => 0x000080,
+        "teal" => 0x008080,
+        "maroon" => 0x800000,
+        "olive" => 0x808000,
+        "transparent" => return Some(0),
+        _ => return None,
+    };
+    Some(rgb << 8 | 0xFF)
 }
 
 fn parse_text_align(value: &str) -> Option<TextAlign> {
@@ -622,17 +743,19 @@ fn text_align_from_attributes(
 }
 
 fn extract_styles_from_attributes(attrs: &RefCell<Vec<Attribute>>) -> HashMap<String, String> {
-    let mut styles = HashMap::new();
+    attr_value(attrs, local_name!("style"))
+        .map(|style| parse_style_declarations(&style))
+        .unwrap_or_default()
+}
 
-    if let Some(style) = attr_value(attrs, local_name!("style")) {
-        for declaration in style.split(';') {
-            let mut parts = declaration.splitn(2, ':');
-            if let Some((key, value)) = parts.next().zip(parts.next()) {
-                styles.insert(key.trim().to_lowercase(), value.trim().to_string());
-            }
+pub(crate) fn parse_style_declarations(style: &str) -> HashMap<String, String> {
+    let mut styles = HashMap::new();
+    for declaration in style.split(';') {
+        let mut parts = declaration.splitn(2, ':');
+        if let Some((key, value)) = parts.next().zip(parts.next()) {
+            styles.insert(key.trim().to_lowercase(), value.trim().to_string());
         }
     }
-
     styles
 }
 
@@ -1006,5 +1129,57 @@ mod tests {
             panic!("expected paragraph");
         };
         assert_eq!(paragraph.text_align, Some(TextAlign::Center));
+    }
+
+    #[test]
+    fn parses_css_colors() {
+        assert_eq!(parse_css_color("#f00"), Some(0xFF0000FF));
+        assert_eq!(parse_css_color("#00ff0080"), Some(0x00FF0080));
+        assert_eq!(parse_css_color("rgb(1, 2, 3)"), Some(0x010203FF));
+        assert_eq!(parse_css_color("rgba(255,0,0,0.5)"), Some(0xFF000080));
+        assert_eq!(parse_css_color(" Blue "), Some(0x0000FFFF));
+        assert_eq!(parse_css_color("nonsense"), None);
+        assert_eq!(parse_css_color("#12"), None);
+    }
+
+    #[test]
+    fn span_style_sets_color_background_and_bold() {
+        let html = "<p>a <span style=\"color: red; background: #ffff00; font-weight: bold\">hot</span></p>";
+        let parsed = parse_html_block(html, 0..html.len()).unwrap();
+        let ParsedHtmlElement::Paragraph(paragraph) = &parsed.children[0] else {
+            panic!("expected paragraph");
+        };
+        let styles: Vec<_> = paragraph
+            .contents
+            .iter()
+            .flat_map(|chunk| match chunk {
+                HtmlParagraphChunk::Text(text) => text
+                    .highlights
+                    .iter()
+                    .map(|(_, style)| style.clone())
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert!(styles.iter().any(|style| style.color == Some(0xFF0000FF)
+            && style.background == Some(0xFFFF00FF)
+            && style.weight == FontWeight::BOLD));
+    }
+
+    #[test]
+    fn styled_div_keeps_its_color() {
+        let html = "<div style=\"color: blue\">text</div>";
+        let parsed = parse_html_block(html, 0..html.len()).unwrap();
+        let ParsedHtmlElement::Paragraph(paragraph) = &parsed.children[0] else {
+            panic!("expected paragraph");
+        };
+        let HtmlParagraphChunk::Text(text) = &paragraph.contents[0] else {
+            panic!("expected text");
+        };
+        assert!(
+            text.highlights
+                .iter()
+                .any(|(_, style)| style.color == Some(0x0000FFFF))
+        );
     }
 }
