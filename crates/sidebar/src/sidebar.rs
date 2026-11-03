@@ -1,6 +1,6 @@
 mod thread_switcher;
 
-use acp_thread::ThreadStatus;
+use acp_thread::{RlmSubagent, RlmSubagentStatus, ThreadStatus};
 use action_log::DiffStats;
 use agent::{ThreadStore, ZED_AGENT_ID};
 use agent_client_protocol::schema::v2 as acp;
@@ -45,7 +45,9 @@ use project::{
 };
 use recent_projects::sidebar_recent_projects::SidebarRecentProjects;
 use remote::{RemoteConnectionOptions, same_remote_connection_identity};
+use anyhow::Context as _;
 use ui::utils::platform_title_bar_height;
+use ui::{Disclosure, Indicator, ListItem};
 
 use serde::{Deserialize, Serialize};
 use settings::{Settings as _, SettingsStore};
@@ -212,6 +214,7 @@ struct ActiveThreadInfo {
     is_background: bool,
     is_title_generating: bool,
     diff_stats: DiffStats,
+    subagents: Vec<RlmSubagent>,
 }
 
 #[derive(Clone)]
@@ -365,6 +368,7 @@ struct ThreadEntry {
     highlight_positions: Vec<usize>,
     worktrees: Vec<ThreadItemWorktreeInfo>,
     diff_stats: DiffStats,
+    subagents: Vec<RlmSubagent>,
 }
 
 #[derive(Clone)]
@@ -391,6 +395,7 @@ impl ThreadEntry {
         self.is_background = info.is_background;
         self.is_title_generating = info.is_title_generating;
         self.diff_stats = info.diff_stats;
+        self.subagents = info.subagents.clone();
     }
 }
 
@@ -408,6 +413,20 @@ enum ListEntry {
     },
     Thread(Arc<ThreadEntry>),
     Terminal(TerminalEntry),
+    Subagent(SubagentEntry),
+}
+
+#[derive(Clone)]
+struct SubagentEntry {
+    parent_thread_id: ThreadId,
+    parent_session_id: acp::SessionId,
+    row: SubagentRow,
+}
+
+#[derive(Clone)]
+enum SubagentRow {
+    Header { count: usize, collapsed: bool },
+    Child(RlmSubagent),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,7 +446,7 @@ impl RenameTarget {
                 Self::Terminal(terminal.metadata.terminal_id),
                 terminal.metadata.editable_title(),
             )),
-            ListEntry::ProjectHeader { .. } => None,
+            ListEntry::ProjectHeader { .. } | ListEntry::Subagent(_) => None,
         }
     }
 }
@@ -453,7 +472,7 @@ impl ActivatableEntry {
                 metadata: terminal.metadata.clone(),
                 workspace: terminal.workspace.clone(),
             }),
-            ListEntry::ProjectHeader { .. } => None,
+            ListEntry::ProjectHeader { .. } | ListEntry::Subagent(_) => None,
         }
     }
 }
@@ -524,6 +543,7 @@ enum EntryShape {
     },
     Thread(ThreadId),
     Terminal(TerminalId),
+    Subagent(ThreadId, Option<SharedString>, Option<RlmSubagentStatus>),
 }
 
 impl SidebarContents {
@@ -816,6 +836,7 @@ pub struct Sidebar {
     /// that when a draft that was empty gains content again, we refresh
     /// its interaction time.
     draft_kinds: HashMap<ThreadId, DraftKind>,
+    collapsed_subagent_parents: HashSet<ThreadId>,
     view: SidebarView,
     restoring_tasks: HashMap<agent_ui::ThreadId, Task<()>>,
     recent_projects_popover_handle: PopoverMenuHandle<SidebarRecentProjects>,
@@ -874,7 +895,9 @@ impl Sidebar {
             |this, _multi_workspace, event: &MultiWorkspaceEvent, window, cx| match event {
                 MultiWorkspaceEvent::ActiveWorkspaceChanged { .. } => {
                     this.sync_active_entry_from_active_workspace(cx);
-                    this.replace_archived_panel_thread(window, cx);
+                    cx.defer_in(window, |this, window, cx| {
+                        this.replace_archived_panel_thread(window, cx)
+                    });
                     this.schedule_update_entries(false, cx);
                 }
                 MultiWorkspaceEvent::WorkspaceAdded(workspace) => {
@@ -967,6 +990,7 @@ impl Sidebar {
             pending_thread_activation: None,
             live_thread_statuses: HashMap::new(),
             draft_kinds: HashMap::new(),
+            collapsed_subagent_parents: HashSet::new(),
             view: SidebarView::default(),
             restoring_tasks: HashMap::new(),
             recent_projects_popover_handle: PopoverMenuHandle::default(),
@@ -1406,6 +1430,7 @@ impl Sidebar {
     /// - Should always show every thread, associated with each workspace in the multiworkspace
     /// - After every build_contents, our "active" state should exactly match the current workspace's, current agent panel's current thread.
     fn rebuild_contents(&mut self, cx: &App) {
+        let collapsed_subagent_parents = self.collapsed_subagent_parents.clone();
         let Some(multi_workspace) = self.multi_workspace.upgrade() else {
             return;
         };
@@ -1648,6 +1673,7 @@ impl Sidebar {
                             highlight_positions: Vec::new(),
                             worktrees,
                             diff_stats: DiffStats::default(),
+                            subagents: Vec::new(),
                         })
                     };
 
@@ -1750,22 +1776,7 @@ impl Sidebar {
                 }
                 threads.retain(|thread| thread.draft.is_none() || thread.metadata.title.is_some());
 
-                // Keep empty drafts only while their thread is active; preserve
-                // drafts with content because they hold user-typed state.
-                let pending_activation = self.pending_thread_activation;
-                let active_panel_thread_id = active_workspace
-                    .as_ref()
-                    .and_then(|ws| ws.read(cx).panel::<AgentPanel>(cx))
-                    .and_then(|panel| panel.read(cx).active_thread_id(cx));
-                threads.retain(|thread| {
-                    if thread.draft != Some(DraftKind::Empty) {
-                        return true;
-                    }
-                    if pending_activation.is_some() {
-                        return false;
-                    }
-                    Some(thread.metadata.thread_id) == active_panel_thread_id
-                });
+                threads.retain(|thread| thread.draft != Some(DraftKind::Empty));
 
                 // Build a lookup from live_infos and compute running/waiting
                 // counts in a single pass.
@@ -1965,6 +1976,7 @@ impl Sidebar {
                     matched_threads,
                     &mut current_session_ids,
                     &mut current_thread_ids,
+                    &collapsed_subagent_parents,
                 );
             } else {
                 let has_terminal_notifications = terminals
@@ -2015,6 +2027,7 @@ impl Sidebar {
                     threads,
                     &mut current_session_ids,
                     &mut current_thread_ids,
+                    &collapsed_subagent_parents,
                 );
             }
         }
@@ -2133,6 +2146,16 @@ impl Sidebar {
             },
             ListEntry::Thread(thread) => EntryShape::Thread(thread.metadata.thread_id),
             ListEntry::Terminal(terminal) => EntryShape::Terminal(terminal.metadata.terminal_id),
+            ListEntry::Subagent(entry) => match &entry.row {
+                SubagentRow::Header { .. } => {
+                    EntryShape::Subagent(entry.parent_thread_id, None, None)
+                }
+                SubagentRow::Child(s) => EntryShape::Subagent(
+                    entry.parent_thread_id,
+                    Some(s.id.clone()),
+                    Some(s.status),
+                ),
+            },
         })
     }
 
@@ -2284,6 +2307,7 @@ impl Sidebar {
             ListEntry::Terminal(terminal) => {
                 self.render_terminal(ix, terminal, is_active, is_selected, cx)
             }
+            ListEntry::Subagent(entry) => self.render_subagent(ix, entry, is_selected, cx),
         };
 
         if is_group_header_after_first {
@@ -2296,6 +2320,45 @@ impl Sidebar {
         } else {
             rendered
         }
+    }
+
+    fn render_subagent(
+        &self,
+        ix: usize,
+        entry: &SubagentEntry,
+        is_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let clicked = entry.clone();
+        let (label, leading): (SharedString, AnyElement) = match &entry.row {
+            SubagentRow::Header { count, collapsed } => (
+                format!("{count} subagent{}", if *count == 1 { "" } else { "s" }).into(),
+                Disclosure::new(("subagents-disclosure", ix), !*collapsed)
+                    .into_any_element(),
+            ),
+            SubagentRow::Child(subagent) => {
+                let color = match subagent.status {
+                    RlmSubagentStatus::Running => Color::Accent,
+                    RlmSubagentStatus::Done => Color::Success,
+                    RlmSubagentStatus::Failed => Color::Error,
+                };
+                (
+                    subagent.name.clone(),
+                    Indicator::dot().color(color).into_any_element(),
+                )
+            }
+        };
+        ListItem::new(("subagent-row", ix))
+            .indent_level(1)
+            .indent_step_size(px(12.))
+            .toggle_state(is_selected)
+            .start_slot(leading)
+            .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.selection = Some(ix);
+                this.activate_subagent_entry(&clicked, window, cx);
+            }))
+            .into_any_element()
     }
 
     fn render_remote_project_icon(
@@ -3687,6 +3750,63 @@ impl Sidebar {
                 let workspace = terminal.workspace.clone();
                 self.activate_terminal_entry(metadata, workspace, false, window, cx);
             }
+            ListEntry::Subagent(entry) => {
+                let entry = entry.clone();
+                self.activate_subagent_entry(&entry, window, cx);
+            }
+        }
+    }
+
+    fn activate_subagent_entry(
+        &mut self,
+        entry: &SubagentEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match &entry.row {
+            SubagentRow::Header { collapsed, .. } => {
+                if *collapsed {
+                    self.collapsed_subagent_parents.remove(&entry.parent_thread_id);
+                } else {
+                    self.collapsed_subagent_parents.insert(entry.parent_thread_id);
+                }
+                self.update_entries(cx);
+            }
+            SubagentRow::Child(subagent) => {
+                let Some(workspace) = self
+                    .multi_workspace
+                    .upgrade()
+                    .map(|w| w.read(cx).workspace().clone())
+                else {
+                    return;
+                };
+                let descriptor = util::paths::home_dir()
+                    .join(".prime/agent/session-artifacts")
+                    .join(entry.parent_session_id.0.as_ref())
+                    .join(subagent.id.as_ref())
+                    .join("rlm-subagent.json");
+                let fs = <dyn fs::Fs>::global(cx);
+                cx.spawn_in(window, async move |_, cx| {
+                    let descriptor = fs.load(&descriptor).await?;
+                    let session_file = serde_json::from_str::<serde_json::Value>(&descriptor)?
+                        .get("sessionFile")
+                        .and_then(|v| v.as_str())
+                        .map(std::path::PathBuf::from)
+                        .context("subagent descriptor has no sessionFile")?;
+                    workspace
+                        .update_in(cx, |workspace, window, cx| {
+                            workspace.open_abs_path(
+                                session_file,
+                                workspace::OpenOptions::default(),
+                                window,
+                                cx,
+                            )
+                        })?
+                        .await?;
+                    anyhow::Ok(())
+                })
+                .detach_and_log_err(cx);
+            }
         }
     }
 
@@ -3768,11 +3888,13 @@ impl Sidebar {
         cx.spawn(async move |_cx| {
             let panel = AgentPanel::load(workspace.clone(), async_window_cx.clone()).await?;
 
-            workspace.update_in(&mut async_window_cx, |workspace, window, cx| {
-                let panel = workspace.panel::<AgentPanel>(cx).unwrap_or_else(|| {
+            let panel = workspace.update_in(&mut async_window_cx, |workspace, window, cx| {
+                workspace.panel::<AgentPanel>(cx).unwrap_or_else(|| {
                     workspace.add_panel(panel.clone(), window, cx);
                     panel.clone()
-                });
+                })
+            })?;
+            async_window_cx.update(|window, cx| {
                 load_thread(panel.clone(), &metadata, window, cx);
                 panel.update(cx, |panel, cx| {
                     panel.open_thread_in_center_by_id(metadata.thread_id, window, cx);
@@ -4411,7 +4533,7 @@ impl Sidebar {
                     self.update_entries(cx);
                 }
             }
-            Some(ListEntry::Thread(_) | ListEntry::Terminal(_)) => {
+            Some(ListEntry::Thread(_) | ListEntry::Terminal(_) | ListEntry::Subagent(_)) => {
                 for i in (0..ix).rev() {
                     if let Some(ListEntry::ProjectHeader { key, .. }) = self.contents.entries.get(i)
                     {
@@ -4438,7 +4560,7 @@ impl Sidebar {
         // Find the group header for the current selection.
         let header_ix = match self.contents.entries.get(ix) {
             Some(ListEntry::ProjectHeader { .. }) => Some(ix),
-            Some(ListEntry::Thread(_) | ListEntry::Terminal(_)) => (0..ix).rev().find(|&i| {
+            Some(ListEntry::Thread(_) | ListEntry::Terminal(_) | ListEntry::Subagent(_)) => (0..ix).rev().find(|&i| {
                 matches!(
                     self.contents.entries.get(i),
                     Some(ListEntry::ProjectHeader { .. })
@@ -5870,6 +5992,7 @@ impl Sidebar {
         threads: Vec<Arc<ThreadEntry>>,
         current_session_ids: &mut HashSet<acp::SessionId>,
         current_thread_ids: &mut HashSet<agent_ui::ThreadId>,
+        collapsed_subagent_parents: &HashSet<ThreadId>,
     ) {
         fn display_time(entry: &ListEntry) -> DateTime<Utc> {
             match entry {
@@ -5878,7 +6001,7 @@ impl Sidebar {
                 }
                 ListEntry::Thread(thread) => Sidebar::thread_display_time(&thread.metadata),
                 ListEntry::Terminal(terminal) => terminal.metadata.created_at,
-                ListEntry::ProjectHeader { .. } => unreachable!(),
+                ListEntry::ProjectHeader { .. } | ListEntry::Subagent(_) => unreachable!(),
             }
         }
 
@@ -5889,13 +6012,38 @@ impl Sidebar {
             .sorted_by_key(|right| std::cmp::Reverse(display_time(right)));
 
         for entry in row_entries {
+            let mut subagent_entries = Vec::new();
             if let ListEntry::Thread(thread) = &entry {
                 if let Some(session_id) = &thread.metadata.session_id {
                     current_session_ids.insert(session_id.clone());
+                    if !thread.subagents.is_empty() {
+                        let thread_id = thread.metadata.thread_id;
+                        let collapsed = collapsed_subagent_parents.contains(&thread_id);
+                        let entry_for = |row| {
+                            ListEntry::Subagent(SubagentEntry {
+                                parent_thread_id: thread_id,
+                                parent_session_id: session_id.clone(),
+                                row,
+                            })
+                        };
+                        subagent_entries.push(entry_for(SubagentRow::Header {
+                            count: thread.subagents.len(),
+                            collapsed,
+                        }));
+                        if !collapsed {
+                            subagent_entries.extend(
+                                thread
+                                    .subagents
+                                    .iter()
+                                    .map(|s| entry_for(SubagentRow::Child(s.clone()))),
+                            );
+                        }
+                    }
                 }
                 current_thread_ids.insert(thread.metadata.thread_id);
             }
             entries.push(entry);
+            entries.extend(subagent_entries);
         }
     }
 
@@ -5936,6 +6084,7 @@ impl Sidebar {
                     current_header_key = Some(key.clone());
                     None
                 }
+                ListEntry::Subagent(_) => None,
                 ListEntry::Thread(thread) => {
                     if thread.draft == Some(DraftKind::Empty) {
                         return None;
@@ -7342,7 +7491,7 @@ impl Sidebar {
                 let workspace = terminal.workspace.clone();
                 self.activate_terminal_entry(metadata, workspace, true, window, cx);
             }
-            ListEntry::ProjectHeader { .. } => {}
+            ListEntry::ProjectHeader { .. } | ListEntry::Subagent(_) => {}
         }
     }
 
@@ -8209,6 +8358,7 @@ fn all_thread_infos_for_workspace(
                 is_background,
                 is_title_generating,
                 diff_stats,
+                subagents: thread.rlm_subagents().to_vec(),
             })
         });
 

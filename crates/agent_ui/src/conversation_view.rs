@@ -349,6 +349,7 @@ impl Conversation {
                     | AcpThreadEvent::StatusChanged
                     | AcpThreadEvent::SubmissionUpdated(_)
                     | AcpThreadEvent::TitleUpdated
+                    | AcpThreadEvent::SubagentsUpdated
                     | AcpThreadEvent::TokenUsageUpdated(_)
                     | AcpThreadEvent::EntryUpdated(_)
                     | AcpThreadEvent::EntriesRemoved(_)
@@ -766,6 +767,7 @@ fn affects_thread_metadata(event: &AcpThreadEvent) -> bool {
     match event {
         AcpThreadEvent::NewEntry
         | AcpThreadEvent::TitleUpdated
+        | AcpThreadEvent::SubagentsUpdated
         | AcpThreadEvent::ToolAuthorizationRequested(_)
         | AcpThreadEvent::ToolAuthorizationReceived(_)
         | AcpThreadEvent::ElicitationRequested(_)
@@ -2234,6 +2236,7 @@ impl ConversationView {
                     cx,
                 );
             }
+            AcpThreadEvent::SubagentsUpdated => cx.notify(),
             AcpThreadEvent::TitleUpdated => {
                 let title = self
                     .title_override(cx)

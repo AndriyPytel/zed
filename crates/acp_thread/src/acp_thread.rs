@@ -334,6 +334,47 @@ pub fn subagent_session_info_from_meta(meta: &Option<acp_v2::Meta>) -> Option<Su
         .and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
+pub const PRIME_AGENT_META_KEY: &str = "ai.primeintellect.prime-agent";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RlmSubagentStatus {
+    Running,
+    Done,
+    Failed,
+}
+
+/// A child session reported by Prime Agent in the `subagents` list of a
+/// `session_info_update`. The protocol gives no ACP session id for it, so it
+/// cannot be loaded through the connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RlmSubagent {
+    pub id: SharedString,
+    pub name: SharedString,
+    pub status: RlmSubagentStatus,
+    pub model: Option<SharedString>,
+}
+
+pub fn rlm_subagents_from_meta(meta: &Option<acp_v2::Meta>) -> Option<Vec<RlmSubagent>> {
+    let list = meta.as_ref()?.get(PRIME_AGENT_META_KEY)?.get("subagents")?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(|item| {
+                let text = |key: &str| item.get(key)?.as_str().map(|s| SharedString::from(s.to_string()));
+                Some(RlmSubagent {
+                    id: text("id")?,
+                    name: text("sessionName")?,
+                    status: match item.get("status")?.as_str()? {
+                        "running" => RlmSubagentStatus::Running,
+                        "done" | "completed" => RlmSubagentStatus::Done,
+                        _ => RlmSubagentStatus::Failed,
+                    },
+                    model: text("model"),
+                })
+            })
+            .collect(),
+    )
+}
+
 #[derive(Debug)]
 pub struct UserMessage {
     pub identity: MessageIdentity,
@@ -3462,6 +3503,7 @@ pub struct AcpThread {
     /// Child sessions this session owns, such as subagents, in registration order.
     subagents: IndexMap<acp_v2::SessionId, Entity<AcpThread>>,
     provisional_title: Option<SharedString>,
+    rlm_subagents: Vec<RlmSubagent>,
     entries: Vec<AgentThreadEntry>,
     // Notices stay with the live session, but never enter conversation history or exports.
     notices: Vec<(usize, acp_v2::Notice)>,
@@ -3632,6 +3674,7 @@ pub enum AcpThreadEvent {
     PromptUpdated,
     NewEntry,
     TitleUpdated,
+    SubagentsUpdated,
     NoticesUpdated,
     TokenUsageUpdated(OutputTokensUpdate),
     EntryUpdated(usize),
@@ -3788,6 +3831,7 @@ impl AcpThread {
                 | AcpThreadEvent::SubmissionUpdated(_)
                 | AcpThreadEvent::NewEntry
                 | AcpThreadEvent::TitleUpdated
+                | AcpThreadEvent::SubagentsUpdated
                 | AcpThreadEvent::NoticesUpdated
                 | AcpThreadEvent::TokenUsageUpdated(_)
                 | AcpThreadEvent::EntryUpdated(_)
@@ -3844,6 +3888,7 @@ impl AcpThread {
             plans: HashMap::default(),
             visible_plan: None,
             provisional_title: None,
+            rlm_subagents: Vec::new(),
             project,
             running_turn: None,
             turn_id: 0,
@@ -3955,6 +4000,10 @@ impl AcpThread {
             .title
             .clone()
             .or_else(|| self.provisional_title.clone())
+    }
+
+    pub fn rlm_subagents(&self) -> &[RlmSubagent] {
+        &self.rlm_subagents
     }
 
     pub fn has_provisional_title(&self) -> bool {
@@ -4679,6 +4728,16 @@ impl AcpThread {
                 self.push_notice(notices::from_v1(notice).map_err(acp_v1::Error::from)?, cx);
             }
             acp_v1::SessionUpdate::SessionInfoUpdate(info_update) => {
+                if let Some(reported) = rlm_subagents_from_meta(&info_update.meta) {
+                    for subagent in reported {
+                        match self.rlm_subagents.iter_mut().find(|s| s.id == subagent.id) {
+                            Some(existing) => *existing = subagent,
+                            None => self.rlm_subagents.push(subagent),
+                        }
+                    }
+                    cx.emit(AcpThreadEvent::SubagentsUpdated);
+                    cx.notify();
+                }
                 self.update_session_info(info_update, cx);
             }
             acp_v1::SessionUpdate::AvailableCommandsUpdate(acp_v1::AvailableCommandsUpdate {
@@ -8129,6 +8188,25 @@ fn update_markdown_in_place(markdown: &Entity<Markdown>, text: &str, cx: &mut Ap
 mod tests {
     use super::*;
     use anyhow::anyhow;
+
+    #[test]
+    fn test_rlm_subagents_from_recorded_prime_agent_session() {
+        let log: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../fixtures/prime_agent_subagent_session.json"
+        ))
+        .unwrap();
+        let reported: Vec<Vec<RlmSubagent>> = log
+            .iter()
+            .filter_map(|entry| {
+                let meta = entry.pointer("/msg/params/update/_meta")?.as_object()?.clone();
+                rlm_subagents_from_meta(&Some(meta))
+            })
+            .collect();
+        let statuses: Vec<_> = reported.iter().map(|list| list[0].status).collect();
+        assert_eq!(statuses, [RlmSubagentStatus::Running, RlmSubagentStatus::Done]);
+        assert_eq!(reported[0][0].model.as_deref(), Some("anthropic/claude-haiku-4-5"));
+    }
+
     use futures::stream::StreamExt as _;
     use futures::{channel::mpsc, future::LocalBoxFuture, select};
     use gpui::UpdateGlobal as _;
