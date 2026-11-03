@@ -1,0 +1,22 @@
+{
+ "status": 0,
+ "result": {
+  "status": "Succeeded",
+  "success": true,
+  "files": [
+   {
+    "fullName": "FSL__CachedGlobalMembers",
+    "type": "ApexClass",
+    "state": "Created",
+    "filePath": "/Users/apytel/Projects/scratch/zed-sf-playground/.zed-retrieve-test/classes/FSL__CachedGlobalMembers.cls"
+   },
+   {
+    "fullName": "FSL__CachedGlobalMembers",
+    "type": "ApexClass",
+    "state": "Created",
+    "filePath": "/Users/apytel/Projects/scratch/zed-sf-playground/.zed-retrieve-test/classes/FSL__CachedGlobalMembers.cls-meta.xml"
+   }
+  ]
+ },
+ "warnings": []
+}

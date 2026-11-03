@@ -1,0 +1,48 @@
+{
+ "status": 0,
+ "result": [
+  {
+   "createdById": "005WU00001AoBLNYA3",
+   "createdByName": "Andrii Pytel",
+   "createdDate": "2026-10-29T14:17:25.000Z",
+   "fileName": "lwc/FSL__schedulingAssistantWorkRules",
+   "fullName": "FSL__schedulingAssistantWorkRules",
+   "id": "0RbWU0000056kQN0AY",
+   "lastModifiedById": "005WU00001AoBLNYA3",
+   "lastModifiedByName": "Andrii Pytel",
+   "lastModifiedDate": "2026-10-29T14:17:25.000Z",
+   "manageableState": "installed",
+   "namespacePrefix": "FSL",
+   "type": "LightningComponentBundle"
+  },
+  {
+   "createdById": "005WU00001AoBLNYA3",
+   "createdByName": "Andrii Pytel",
+   "createdDate": "2026-10-29T14:17:24.000Z",
+   "fileName": "lwc/FSL__nanoid",
+   "fullName": "FSL__nanoid",
+   "id": "0RbWU0000056kPf0AI",
+   "lastModifiedById": "005WU00001AoBLNYA3",
+   "lastModifiedByName": "Andrii Pytel",
+   "lastModifiedDate": "2026-10-29T14:17:24.000Z",
+   "manageableState": "installed",
+   "namespacePrefix": "FSL",
+   "type": "LightningComponentBundle"
+  },
+  {
+   "createdById": "005WU00001AoBLNYA3",
+   "createdByName": "Andrii Pytel",
+   "createdDate": "2026-10-29T14:17:24.000Z",
+   "fileName": "lwc/FSL__capacityLimitSummaryConf",
+   "fullName": "FSL__capacityLimitSummaryConf",
+   "id": "0RbWU0000056kOk0AI",
+   "lastModifiedById": "005WU00001AoBLNYA3",
+   "lastModifiedByName": "Andrii Pytel",
+   "lastModifiedDate": "2026-10-29T14:17:24.000Z",
+   "manageableState": "installed",
+   "namespacePrefix": "FSL",
+   "type": "LightningComponentBundle"
+  }
+ ],
+ "warnings": []
+}

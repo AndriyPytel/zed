@@ -1,0 +1,48 @@
+{
+ "status": 0,
+ "result": [
+  {
+   "createdById": "005WU00001AoBLNYA3",
+   "createdByName": "Andrii Pytel",
+   "createdDate": "2026-10-29T14:20:36.000Z",
+   "fileName": "classes/FSL__CachedGlobalMembers.cls",
+   "fullName": "FSL__CachedGlobalMembers",
+   "id": "01pWU00000TGXGFYA5",
+   "lastModifiedById": "005WU00001AoBLNYA3",
+   "lastModifiedByName": "Andrii Pytel",
+   "lastModifiedDate": "2026-10-29T14:20:36.000Z",
+   "manageableState": "installed",
+   "namespacePrefix": "FSL",
+   "type": "ApexClass"
+  },
+  {
+   "createdById": "005WU00001AoBLNYA3",
+   "createdByName": "Andrii Pytel",
+   "createdDate": "2026-10-29T14:20:41.000Z",
+   "fileName": "classes/FSL__TR001_ContractorUtils.cls",
+   "fullName": "FSL__TR001_ContractorUtils",
+   "id": "01pWU00000TGXR2YAP",
+   "lastModifiedById": "005WU00001AoBLNYA3",
+   "lastModifiedByName": "Andrii Pytel",
+   "lastModifiedDate": "2026-10-29T14:20:41.000Z",
+   "manageableState": "installed",
+   "namespacePrefix": "FSL",
+   "type": "ApexClass"
+  },
+  {
+   "createdById": "005WU00001AoBLNYA3",
+   "createdByName": "Andrii Pytel",
+   "createdDate": "2026-10-29T14:20:37.000Z",
+   "fileName": "classes/FSL__IExplainableRule.cls",
+   "fullName": "FSL__IExplainableRule",
+   "id": "01pWU00000TGXIEYA5",
+   "lastModifiedById": "005WU00001AoBLNYA3",
+   "lastModifiedByName": "Andrii Pytel",
+   "lastModifiedDate": "2026-10-29T14:20:37.000Z",
+   "manageableState": "installed",
+   "namespacePrefix": "FSL",
+   "type": "ApexClass"
+  }
+ ],
+ "warnings": []
+}

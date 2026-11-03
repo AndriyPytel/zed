@@ -1,0 +1,71 @@
+{
+ "status": 1,
+ "result": {
+  "checkOnly": true,
+  "completedDate": "2026-11-03T16:37:16.000Z",
+  "createdBy": "005WU00001AoBLN",
+  "createdByName": "Andrii Pytel",
+  "createdDate": "2026-11-03T16:37:10.000Z",
+  "details": {
+   "componentFailures": [
+    {
+     "changed": false,
+     "columnNumber": 9,
+     "componentType": "ApexClass",
+     "created": false,
+     "createdDate": "2026-11-03T16:37:16.000Z",
+     "deleted": false,
+     "fileName": "classes/ZedHello.cls",
+     "fullName": "ZedHello",
+     "lineNumber": 3,
+     "problem": "Illegal conversion from Integer to String",
+     "problemType": "Error",
+     "success": false
+    }
+   ],
+   "componentSuccesses": [
+    {
+     "changed": true,
+     "componentType": "",
+     "created": false,
+     "createdDate": "2026-11-03T16:37:16.000Z",
+     "deleted": false,
+     "fileName": "package.xml",
+     "fullName": "package.xml",
+     "success": true
+    }
+   ]
+  },
+  "done": true,
+  "id": "0AfWU00000coL7V0AU",
+  "ignoreWarnings": false,
+  "lastModifiedDate": "2026-11-03T16:37:16.000Z",
+  "numberComponentErrors": 1,
+  "numberComponentsDeployed": 0,
+  "numberComponentsTotal": 1,
+  "numberFiles": "4",
+  "numberTestErrors": 0,
+  "numberTestsCompleted": 0,
+  "numberTestsTotal": 0,
+  "rollbackOnError": true,
+  "runTestsEnabled": false,
+  "startDate": "2026-11-03T16:37:15.000Z",
+  "status": "Failed",
+  "success": false,
+  "zipSize": 838,
+  "files": [
+   {
+    "fullName": "ZedHello",
+    "type": "ApexClass",
+    "state": "Failed",
+    "problemType": "Error",
+    "filePath": "/Users/apytel/Projects/scratch/zed-sf-playground/force-app/main/default/classes/ZedHello.cls",
+    "lineNumber": 3,
+    "columnNumber": 9,
+    "error": "Illegal conversion from Integer to String (3:9)"
+   }
+  ],
+  "zipFileCount": 3
+ },
+ "warnings": []
+}

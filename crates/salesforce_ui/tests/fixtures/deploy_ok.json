@@ -1,0 +1,32 @@
+{
+ "status": 0,
+ "result": {
+  "status": "Succeeded",
+  "success": true,
+  "checkOnly": true,
+  "numberComponentsDeployed": 2,
+  "numberComponentsTotal": 2,
+  "numberComponentErrors": 0,
+  "files": [
+   {
+    "fullName": "ZedHello",
+    "type": "ApexClass",
+    "state": "Created",
+    "filePath": "/Users/apytel/Projects/scratch/zed-sf-playground/force-app/main/default/classes/ZedHello.cls"
+   },
+   {
+    "fullName": "ZedHello",
+    "type": "ApexClass",
+    "state": "Created",
+    "filePath": "/Users/apytel/Projects/scratch/zed-sf-playground/force-app/main/default/classes/ZedHello.cls-meta.xml"
+   },
+   {
+    "fullName": "zedHello",
+    "type": "LightningComponentBundle",
+    "state": "Created",
+    "filePath": "/Users/apytel/Projects/scratch/zed-sf-playground/force-app/main/default/lwc/zedHello/zedHello.html"
+   }
+  ]
+ },
+ "warnings": []
+}

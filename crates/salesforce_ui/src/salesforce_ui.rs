@@ -1,5 +1,6 @@
 mod anonymous_apex;
 pub mod apex_soap;
+pub mod inventory;
 pub mod log_analyzer;
 pub mod log_parser;
 pub mod log_view;
@@ -7,15 +8,21 @@ pub mod org;
 pub mod org_selector;
 pub mod panel_kit;
 pub mod query_result;
+pub mod scope;
+mod scope_modal;
 pub mod results_table;
 pub mod sf;
 pub mod soql_panel;
+pub mod transfer;
 
 pub use anonymous_apex::AnonymousApexPanel;
 pub use log_analyzer::LogAnalyzerPanel;
 pub use soql_panel::SoqlQueryPanel;
 
-use gpui::{App, actions};
+use gpui::{App, Context, Window, actions};
+use scope_modal::{Contents, Mode, ScopeRequest};
+use std::path::PathBuf;
+use transfer::Job;
 use workspace::Workspace;
 
 actions!(
@@ -32,7 +39,17 @@ actions!(
         /// Toggles the Log Analyzer panel.
         ToggleLogAnalyzer,
         /// Runs the query in the SOQL Query panel.
-        RunSoqlQuery
+        RunSoqlQuery,
+        /// Opens the deployment scope with the locally modified components checked.
+        DeployModified,
+        /// Opens the deployment scope with every component checked.
+        DeployAll,
+        /// Opens the retrieval scope.
+        Retrieve,
+        /// Deploys the changes tracked by the default org.
+        PushMetadata,
+        /// Retrieves the changes tracked by the default org.
+        PullMetadata
     ]
 );
 
@@ -47,6 +64,43 @@ pub fn init(cx: &mut App) {
         workspace.register_action(|workspace, _: &ToggleLogAnalyzer, window, cx| {
             workspace.toggle_panel_focus::<LogAnalyzerPanel>(window, cx);
         });
+        register_transfer_actions(workspace);
     })
     .detach();
+}
+
+fn register_transfer_actions(workspace: &mut Workspace) {
+    fn open_scope(
+        workspace: &mut Workspace,
+        mode: Mode,
+        contents: Contents,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        scope_modal::open(workspace, ScopeRequest { mode, contents, paths }, window, cx);
+    }
+    workspace.register_action(|workspace, _: &DeployModified, window, cx| {
+        open_scope(workspace, Mode::Deploy, Contents::Modified, Vec::new(), window, cx);
+    });
+    workspace.register_action(|workspace, _: &DeployAll, window, cx| {
+        open_scope(workspace, Mode::Deploy, Contents::All, Vec::new(), window, cx);
+    });
+    workspace.register_action(|workspace, _: &Retrieve, window, cx| {
+        open_scope(workspace, Mode::Retrieve, Contents::Custom, Vec::new(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::DeployPath, window, cx| {
+        open_scope(workspace, Mode::Deploy, Contents::Custom, vec![PathBuf::from(&action.path)], window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::RetrievePath, window, cx| {
+        open_scope(workspace, Mode::Retrieve, Contents::Custom, vec![PathBuf::from(&action.path)], window, cx);
+    });
+    workspace.register_action(|workspace, _: &PushMetadata, window, cx| {
+        let root = panel_kit::working_directory(workspace.project(), cx);
+        scope_modal::start_job(cx.entity().downgrade(), root, "Salesforce: Push", Job::Push { username: None }, window, cx);
+    });
+    workspace.register_action(|workspace, _: &PullMetadata, window, cx| {
+        let root = panel_kit::working_directory(workspace.project(), cx);
+        scope_modal::start_job(cx.entity().downgrade(), root, "Salesforce: Pull", Job::Pull { username: None }, window, cx);
+    });
 }

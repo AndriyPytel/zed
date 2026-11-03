@@ -7,6 +7,7 @@ use util::ResultExt;
 
 pub enum OrgSelectorEvent {
     LoadFailed(String),
+    Changed,
 }
 
 pub struct OrgSelector {
@@ -51,6 +52,7 @@ impl OrgSelector {
                     this.orgs = list.orgs;
                     this.selected = list.default;
                     this.rebuild_menu(window, cx);
+                    cx.emit(OrgSelectorEvent::Changed);
                 }
                 Err(error) => cx.emit(OrgSelectorEvent::LoadFailed(format!(
                     "Could not list orgs: {error}"
@@ -77,6 +79,7 @@ impl OrgSelector {
                         this.update(cx, |this, cx| {
                             this.selected = Some(index);
                             this.rebuild_menu(window, cx);
+                            cx.emit(OrgSelectorEvent::Changed);
                         })
                         .ok();
                     },

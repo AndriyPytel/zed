@@ -1,0 +1,69 @@
+{
+ "status": 0,
+ "result": {
+  "metadataObjects": [
+   {
+    "directoryName": "installedPackages",
+    "inFolder": false,
+    "metaFile": false,
+    "suffix": "installedPackage",
+    "xmlName": "InstalledPackage",
+    "childXmlNames": []
+   },
+   {
+    "childXmlNames": [
+     "CustomLabel"
+    ],
+    "directoryName": "labels",
+    "inFolder": false,
+    "metaFile": false,
+    "suffix": "labels",
+    "xmlName": "CustomLabels"
+   },
+   {
+    "directoryName": "staticresources",
+    "inFolder": false,
+    "metaFile": true,
+    "suffix": "resource",
+    "xmlName": "StaticResource",
+    "childXmlNames": []
+   },
+   {
+    "directoryName": "scontrols",
+    "inFolder": false,
+    "metaFile": true,
+    "suffix": "scf",
+    "xmlName": "Scontrol",
+    "childXmlNames": []
+   },
+   {
+    "directoryName": "certs",
+    "inFolder": false,
+    "metaFile": true,
+    "suffix": "crt",
+    "xmlName": "Certificate",
+    "childXmlNames": []
+   },
+   {
+    "directoryName": "messageChannels",
+    "inFolder": false,
+    "metaFile": false,
+    "suffix": "messageChannel",
+    "xmlName": "LightningMessageChannel",
+    "childXmlNames": []
+   },
+   {
+    "directoryName": "classes",
+    "inFolder": false,
+    "metaFile": true,
+    "suffix": "cls",
+    "xmlName": "ApexClass",
+    "childXmlNames": []
+   }
+  ],
+  "organizationNamespace": "",
+  "partialSaveAllowed": true,
+  "testRequired": false
+ },
+ "warnings": []
+}

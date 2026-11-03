@@ -1,0 +1,712 @@
+use crate::inventory::{
+    Cache, load_cache, local_components, modified_components, now_secs, package_dirs, save_cache,
+    server_components, state_dir, age_label, components_for_paths,
+};
+use crate::org_selector::{OrgSelector, OrgSelectorEvent};
+use crate::scope::{Check, Filters, Key, NodeKind, Status, Tree, classify};
+use crate::transfer::{DeployOptions, Job, run_job};
+use collections::HashSet;
+use editor::Editor;
+use git_ui_core::file_diff_view::FileDiffView;
+use gpui::{
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+    SharedString, UniformListScrollHandle, WeakEntity, Window, px, uniform_list,
+};
+use std::ops::Range;
+use std::path::PathBuf;
+use ui::{
+    ButtonSize, Checkbox, ContextMenu, DropdownMenu, DropdownStyle, IconPosition, ToggleState,
+    Tooltip, prelude::*,
+};
+use util::ResultExt;
+use workspace::{ModalView, Workspace};
+
+const TEST_LEVELS: [&str; 5] = ["<Default>", "NoTestRun", "RunSpecifiedTests", "RunLocalTests", "RunAllTestsInOrg"];
+const CONTENTS: [&str; 3] = ["Custom", "Modified", "All"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Deploy,
+    Retrieve,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Contents {
+    Custom,
+    Modified,
+    All,
+}
+
+pub struct ScopeRequest {
+    pub mode: Mode,
+    pub contents: Contents,
+    pub paths: Vec<PathBuf>,
+}
+
+pub fn open(workspace: &mut Workspace, request: ScopeRequest, window: &mut Window, cx: &mut Context<Workspace>) {
+    let weak = cx.entity().downgrade();
+    workspace.toggle_modal(window, cx, move |window, cx| ScopeModal::new(weak, request, window, cx));
+}
+
+pub fn start_job(
+    workspace: WeakEntity<Workspace>,
+    root: PathBuf,
+    title: &str,
+    job: Job,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(entity) = workspace.upgrade() else {
+        return;
+    };
+    let editor = entity.update(cx, |workspace, cx| {
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::multi_line(window, cx);
+            editor.set_read_only(true);
+            editor.set_show_line_numbers(false, cx);
+            editor
+        });
+        editor.update(cx, |editor, cx| {
+            editor.buffer().update(cx, |buffer, cx| buffer.set_title(title.to_string(), cx));
+        });
+        workspace.add_item_to_active_pane(Box::new(editor.clone()), None, true, window, cx);
+        editor
+    });
+    write_output(&editor, format!("{title}…"), window, cx);
+    window
+        .spawn(cx, async move |cx| {
+            let output = cx.background_spawn(run_job(job, root)).await;
+            editor
+                .update_in(cx, |editor, window, cx| {
+                    editor.set_read_only(false);
+                    editor.set_text(output.text, window, cx);
+                    editor.set_read_only(true);
+                })
+                .log_err();
+            for (local, retrieved) in output.diffs {
+                let weak = workspace.clone();
+                workspace
+                    .update_in(cx, |_, window, cx| {
+                        FileDiffView::open(local, retrieved, None, weak, window, cx).detach_and_log_err(cx);
+                    })
+                    .log_err();
+            }
+        })
+        .detach();
+}
+
+fn write_output(editor: &Entity<Editor>, text: String, window: &mut Window, cx: &mut App) {
+    editor.update(cx, |editor, cx| {
+        editor.set_read_only(false);
+        editor.set_text(text, window, cx);
+        editor.set_read_only(true);
+    });
+}
+
+pub struct ScopeModal {
+    mode: Mode,
+    workspace: WeakEntity<Workspace>,
+    root: PathBuf,
+    org: Entity<OrgSelector>,
+    focus_handle: FocusHandle,
+    scroll: UniformListScrollHandle,
+    package_dirs: Vec<String>,
+    source_root: usize,
+    local: Option<Vec<Key>>,
+    modified: Vec<Key>,
+    server: Option<Vec<Key>>,
+    fetched_at: u64,
+    from_cache: bool,
+    loading_server: bool,
+    error: Option<String>,
+    tree: Tree,
+    rows: Vec<usize>,
+    filters: Filters,
+    contents: Contents,
+    preselect: Vec<Key>,
+    preselect_pending: bool,
+    ignore_errors: bool,
+    ignore_warnings: bool,
+    check_only: bool,
+    test_level: usize,
+    contents_menu: Entity<ContextMenu>,
+    test_menu: Entity<ContextMenu>,
+    source_menu: Entity<ContextMenu>,
+    _org_subscription: gpui::Subscription,
+}
+
+impl EventEmitter<DismissEvent> for ScopeModal {}
+impl ModalView for ScopeModal {}
+
+impl Focusable for ScopeModal {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+fn status_color(status: Status) -> Color {
+    match status {
+        Status::LocalOnly => Color::Created,
+        Status::Both => Color::Info,
+        Status::ServerOnly => Color::Deleted,
+    }
+}
+
+fn to_toggle(check: Check) -> ToggleState {
+    match check {
+        Check::None => ToggleState::Unselected,
+        Check::Some => ToggleState::Indeterminate,
+        Check::All => ToggleState::Selected,
+    }
+}
+
+impl ScopeModal {
+    fn new(workspace: WeakEntity<Workspace>, request: ScopeRequest, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let project = workspace
+            .upgrade()
+            .map(|workspace| workspace.read(cx).project().clone())
+            .expect("workspace is alive while its modal opens");
+        let root = crate::panel_kit::working_directory(&project, cx);
+        let org = cx.new(|cx| OrgSelector::new("sf-scope-org", project, window, cx));
+        let org_subscription = cx.subscribe_in(&org, window, |this, _, event, _, cx| match event {
+            OrgSelectorEvent::Changed => this.load_server(false, cx),
+            OrgSelectorEvent::LoadFailed(message) => {
+                this.error = Some(message.clone());
+                cx.notify();
+            }
+        });
+        let filters = match request.mode {
+            Mode::Deploy => Filters { local_only: true, both: true, server_only: false },
+            Mode::Retrieve => Filters { local_only: false, both: true, server_only: true },
+        };
+        let package_dirs = package_dirs(&root).unwrap_or_default();
+        let blank = ContextMenu::build(window, cx, |menu, _, _| menu);
+        let mut this = Self {
+            mode: request.mode,
+            workspace,
+            root,
+            org,
+            focus_handle: cx.focus_handle(),
+            scroll: UniformListScrollHandle::new(),
+            package_dirs,
+            source_root: 0,
+            local: None,
+            modified: Vec::new(),
+            server: None,
+            fetched_at: 0,
+            from_cache: false,
+            loading_server: false,
+            error: None,
+            tree: Tree::new("", Vec::new()),
+            rows: Vec::new(),
+            filters,
+            contents: request.contents,
+            preselect: Vec::new(),
+            preselect_pending: false,
+            ignore_errors: false,
+            ignore_warnings: false,
+            check_only: false,
+            test_level: 0,
+            contents_menu: blank.clone(),
+            test_menu: blank.clone(),
+            source_menu: blank,
+            _org_subscription: org_subscription,
+        };
+        this.rebuild_menus(window, cx);
+        this.load_local(request.paths, cx);
+        this
+    }
+
+    fn load_local(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        let dirs = self.package_dirs.clone();
+        self.preselect_pending = !paths.is_empty();
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_spawn(async move {
+                    let local = local_components(&root, &dirs).await?;
+                    let modified = modified_components(&root, &dirs).await.unwrap_or_default();
+                    let selected = if paths.is_empty() { Vec::new() } else { components_for_paths(&root, &paths).await? };
+                    anyhow::Ok((local, modified, selected))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok((local, modified, selected)) => {
+                        this.local = Some(local);
+                        this.modified = modified;
+                        if this.preselect_pending {
+                            this.preselect = selected;
+                        }
+                        this.rebuild_tree(cx);
+                        this.load_server(false, cx);
+                    }
+                    Err(error) => this.error = Some(format!("{error}")),
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
+    fn selected_org(&self, cx: &App) -> Option<crate::org::Org> {
+        self.org.read(cx).selected().cloned()
+    }
+
+    fn load_server(&mut self, force: bool, cx: &mut Context<Self>) {
+        let (Some(org), Some(local)) = (self.selected_org(cx), self.local.clone()) else {
+            return;
+        };
+        let state = state_dir();
+        if !force && let Some(cache) = load_cache(&state, &org.username) {
+            self.server = Some(cache.components);
+            self.fetched_at = cache.fetched_at;
+            self.from_cache = true;
+            self.loading_server = false;
+            self.rebuild_tree(cx);
+            return;
+        }
+        self.loading_server = true;
+        self.error = None;
+        cx.notify();
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            let username = org.username.clone();
+            let fetched = cx
+                .background_spawn(async move { server_components(&username, &root, &local).await })
+                .await;
+            this.update(cx, |this, cx| {
+                this.loading_server = false;
+                match fetched {
+                    Ok(components) => {
+                        let cache = Cache { fetched_at: now_secs(), components };
+                        save_cache(&state, &org.username, &cache).log_err();
+                        this.server = Some(cache.components);
+                        this.fetched_at = cache.fetched_at;
+                        this.from_cache = false;
+                        this.rebuild_tree(cx);
+                    }
+                    Err(error) => this.error = Some(format!("{error}")),
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
+    fn rebuild_tree(&mut self, cx: &mut Context<Self>) {
+        let local = self.local.clone().unwrap_or_default();
+        let server = self.server.clone().unwrap_or_default();
+        let checked: HashSet<Key> = self
+            .tree
+            .nodes
+            .iter()
+            .filter(|node| node.checked)
+            .filter_map(|node| match &node.kind {
+                NodeKind::Component { key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .collect();
+        let expanded: HashSet<String> = self
+            .tree
+            .nodes
+            .iter()
+            .filter(|node| node.expanded && matches!(node.kind, NodeKind::Type))
+            .map(|node| node.label.clone())
+            .collect();
+        let root_name = self.root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        self.tree = Tree::new(&root_name, classify(&local, &server));
+        for node in &mut self.tree.nodes {
+            if matches!(node.kind, NodeKind::Type) && expanded.contains(&node.label) {
+                node.expanded = true;
+            }
+        }
+        self.tree.check_where(|key, _| checked.contains(key));
+        if self.preselect_pending {
+            self.preselect_pending = false;
+            let preselect: HashSet<Key> = self.preselect.iter().cloned().collect();
+            let types: HashSet<String> = preselect.iter().map(|key| key.0.clone()).collect();
+            self.tree.check_where(|key, _| preselect.contains(key));
+            for node in &mut self.tree.nodes {
+                if matches!(node.kind, NodeKind::Type) && types.contains(&node.label) {
+                    node.expanded = true;
+                }
+            }
+            self.contents = Contents::Custom;
+        }
+        self.apply_contents();
+        self.refresh_rows(cx);
+    }
+
+    fn apply_contents(&mut self) {
+        match self.contents {
+            Contents::Custom => {}
+            Contents::Modified => {
+                let modified: HashSet<Key> = self.modified.iter().cloned().collect();
+                self.tree.check_where(|key, status| status != Status::ServerOnly && modified.contains(key));
+            }
+            Contents::All => {
+                self.tree.clear_all();
+                self.tree.set_all(true, &self.filters);
+            }
+        }
+    }
+
+    fn refresh_rows(&mut self, cx: &mut Context<Self>) {
+        self.rows = self.tree.rows(&self.filters);
+        cx.notify();
+    }
+
+    fn set_contents(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.contents = [Contents::Custom, Contents::Modified, Contents::All][index];
+        self.apply_contents();
+        self.rebuild_menus(window, cx);
+        self.refresh_rows(cx);
+    }
+
+    fn rebuild_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let contents = [Contents::Custom, Contents::Modified, Contents::All]
+            .iter()
+            .position(|candidate| *candidate == self.contents)
+            .unwrap_or(0);
+        self.contents_menu = Self::choice_menu(
+            cx.entity().downgrade(),
+            CONTENTS.iter().map(|label| label.to_string()).collect(),
+            contents,
+            Self::set_contents,
+            window,
+            cx,
+        );
+        self.test_menu = Self::choice_menu(
+            cx.entity().downgrade(),
+            TEST_LEVELS.iter().map(|label| label.to_string()).collect(),
+            self.test_level,
+            |this, index, window, cx| {
+                this.test_level = index;
+                this.rebuild_menus(window, cx);
+            },
+            window,
+            cx,
+        );
+        self.source_menu = Self::choice_menu(
+            cx.entity().downgrade(),
+            self.package_dirs.clone(),
+            self.source_root,
+            |this, index, window, cx| {
+                this.source_root = index;
+                this.rebuild_menus(window, cx);
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn choice_menu(
+        this: WeakEntity<Self>,
+        labels: Vec<String>,
+        selected: usize,
+        set: fn(&mut Self, usize, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ContextMenu> {
+        ContextMenu::build(window, cx, move |mut menu, _, _| {
+            for (index, label) in labels.iter().enumerate() {
+                let this = this.clone();
+                menu = menu.toggleable_entry(label.clone(), index == selected, IconPosition::Start, None, move |window, cx| {
+                    this.update(cx, |this, cx| set(this, index, window, cx)).ok();
+                });
+            }
+            menu
+        })
+    }
+
+    fn confirm(&mut self, merge: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(org) = self.selected_org(cx) else {
+            return;
+        };
+        let keys = self.tree.selected(&self.filters);
+        if keys.is_empty() {
+            return;
+        }
+        let source_root = self.package_dirs.get(self.source_root).cloned().unwrap_or_default();
+        let (title, job) = match (self.mode, merge) {
+            (Mode::Deploy, _) => (
+                if self.check_only { "Salesforce: Validate" } else { "Salesforce: Deploy" },
+                Job::Deploy {
+                    keys,
+                    options: DeployOptions {
+                        ignore_errors: self.ignore_errors,
+                        ignore_warnings: self.ignore_warnings,
+                        check_only: self.check_only,
+                        test_level: (self.test_level > 0).then(|| TEST_LEVELS[self.test_level]),
+                    },
+                    username: org.username,
+                },
+            ),
+            (Mode::Retrieve, false) => ("Salesforce: Retrieve", Job::Retrieve { keys, username: org.username, source_root }),
+            (Mode::Retrieve, true) => ("Salesforce: Retrieve for Merge", Job::RetrieveForMerge { keys, username: org.username, source_root }),
+        };
+        start_job(self.workspace.clone(), self.root.clone(), title, job, window, cx);
+        cx.emit(DismissEvent);
+    }
+
+    fn toggle_filter(&mut self, which: Status, cx: &mut Context<Self>) {
+        match which {
+            Status::LocalOnly => self.filters.local_only = !self.filters.local_only,
+            Status::Both => self.filters.both = !self.filters.both,
+            Status::ServerOnly => self.filters.server_only = !self.filters.server_only,
+        }
+        self.refresh_rows(cx);
+    }
+
+    fn render_row(&self, row: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let index = self.rows[row];
+        let node = &self.tree.nodes[index];
+        let state = to_toggle(self.tree.check_state(index, &self.filters));
+        let (icon, color, is_leaf) = match &node.kind {
+            NodeKind::Component { status, .. } => (IconName::File, status_color(*status), true),
+            NodeKind::Type => (if node.expanded { IconName::FolderOpen } else { IconName::Folder }, Color::Default, false),
+            NodeKind::Root => (IconName::FolderOpen, Color::Default, false),
+        };
+        let disclosure = if is_leaf {
+            div().w(px(20.)).into_any_element()
+        } else {
+            IconButton::new(("sf-toggle", index), if node.expanded { IconName::ChevronDown } else { IconName::ChevronRight })
+                .icon_size(IconSize::XSmall)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tree.toggle_expanded(index);
+                    this.refresh_rows(cx);
+                }))
+                .into_any_element()
+        };
+        h_flex()
+            .id(("sf-row", index))
+            .h(px(24.))
+            .w_full()
+            .pl(px(8. + node.depth as f32 * 20.))
+            .gap_1p5()
+            .items_center()
+            .child(disclosure)
+            .child(Checkbox::new(("sf-check", index), state).on_click(cx.listener(move |this, _, _, cx| {
+                this.tree.toggle(index, &this.filters);
+                this.contents = Contents::Custom;
+                cx.notify();
+            })))
+            .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
+            .child(Label::new(node.label.clone()).color(color))
+            .into_any_element()
+    }
+
+    fn filter_checkbox(&self, id: &'static str, label: &'static str, status: Status, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = match status {
+            Status::LocalOnly => self.filters.local_only,
+            Status::Both => self.filters.both,
+            Status::ServerOnly => self.filters.server_only,
+        };
+        Checkbox::new(id, if on { ToggleState::Selected } else { ToggleState::Unselected })
+            .label(label)
+            .label_color(status_color(status))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(status, cx)))
+    }
+
+    fn option_checkbox(
+        id: &'static str,
+        label: &'static str,
+        on: bool,
+        set: fn(&mut Self, bool),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        Checkbox::new(id, if on { ToggleState::Selected } else { ToggleState::Unselected })
+            .label(label)
+            .on_click(cx.listener(move |this, state: &ToggleState, _, cx| {
+                set(this, state.selected());
+                cx.notify();
+            }))
+    }
+
+    fn footer_note(&self, cx: &App) -> SharedString {
+        let alias = self
+            .selected_org(cx)
+            .map(|org| org.alias.unwrap_or(org.username))
+            .unwrap_or_default();
+        if let Some(error) = &self.error {
+            error.clone().into()
+        } else if self.loading_server {
+            format!("Loading server metadata for connection '{alias}'…").into()
+        } else if self.server.is_none() {
+            "Select a connection to compare with the server.".into()
+        } else {
+            let age = age_label(now_secs(), self.fetched_at);
+            let prefix = if self.from_cache { "Using cached metadata" } else { "Fetched metadata" };
+            format!("{prefix} for connection '{alias}' from {age}.").into()
+        }
+    }
+}
+
+impl Render for ScopeModal {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = self.mode;
+        let (title, confirm_label) = match mode {
+            Mode::Deploy => ("Select Deployment Scope", "Deploy"),
+            Mode::Retrieve => ("Select Retrieval Scope", "Retrieve"),
+        };
+        let border = cx.theme().colors().border;
+        let contents_label = CONTENTS[[Contents::Custom, Contents::Modified, Contents::All]
+            .iter()
+            .position(|candidate| *candidate == self.contents)
+            .unwrap_or(0)];
+        let can_confirm = self.selected_org(cx).is_some() && !self.tree.selected(&self.filters).is_empty();
+        let labeled = |label: &'static str, control: gpui::AnyElement| {
+            h_flex().gap_2().items_center().child(div().min_w(px(90.)).child(Label::new(label).color(Color::Muted))).child(control)
+        };
+        let mut options = h_flex().gap_4().items_center();
+        if mode == Mode::Deploy {
+            options = options
+                .child(Self::option_checkbox("sf-ignore-errors", "Ignore Errors", self.ignore_errors, |this, on| this.ignore_errors = on, cx))
+                .child(Self::option_checkbox("sf-ignore-warnings", "Ignore Warnings", self.ignore_warnings, |this, on| this.ignore_warnings = on, cx))
+                .child(Self::option_checkbox("sf-check-only", "Check Only", self.check_only, |this, on| this.check_only = on, cx))
+                .child(Label::new("Test Level").color(Color::Muted))
+                .child(
+                    DropdownMenu::new("sf-test-level", TEST_LEVELS[self.test_level], self.test_menu.clone())
+                        .style(DropdownStyle::Outlined)
+                        .trigger_size(ButtonSize::Compact),
+                );
+        } else {
+            options = options
+                .child(Label::new("Source root for unmatched retrieved files:").color(Color::Muted))
+                .child(
+                    DropdownMenu::new(
+                        "sf-source-root",
+                        self.package_dirs.get(self.source_root).cloned().unwrap_or_default(),
+                        self.source_menu.clone(),
+                    )
+                    .style(DropdownStyle::Outlined)
+                    .trigger_size(ButtonSize::Compact),
+                );
+        }
+        let toolbar = h_flex()
+            .gap_1()
+            .items_center()
+            .child(IconButton::new("sf-refresh", IconName::ArrowCircle).tooltip(Tooltip::text("Refresh")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let paths = Vec::new();
+                    this.load_local(paths, cx);
+                },
+            )))
+            .child(IconButton::new("sf-expand", IconName::ExpandVertical).tooltip(Tooltip::text("Expand all")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.tree.set_expanded_all(true);
+                    this.refresh_rows(cx);
+                },
+            )))
+            .child(IconButton::new("sf-collapse", IconName::ChevronDownUp).tooltip(Tooltip::text("Collapse all")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.tree.set_expanded_all(false);
+                    this.refresh_rows(cx);
+                },
+            )))
+            .child(IconButton::new("sf-all", IconName::CheckDouble).tooltip(Tooltip::text("Select all")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.tree.set_all(true, &this.filters);
+                    this.contents = Contents::Custom;
+                    cx.notify();
+                },
+            )))
+            .child(IconButton::new("sf-none", IconName::XCircle).tooltip(Tooltip::text("Select none")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.tree.set_all(false, &this.filters);
+                    this.contents = Contents::Custom;
+                    cx.notify();
+                },
+            )))
+            .child(div().w(px(16.)))
+            .child(self.filter_checkbox("sf-f-local", "Local Only", Status::LocalOnly, cx))
+            .child(self.filter_checkbox("sf-f-both", "Local + Server", Status::Both, cx))
+            .child(self.filter_checkbox("sf-f-server", "Server Only", Status::ServerOnly, cx));
+        let tree = uniform_list(
+            "sf-scope-tree",
+            self.rows.len(),
+            cx.processor(|this, range: Range<usize>, _, cx| range.map(|row| this.render_row(row, cx)).collect::<Vec<_>>()),
+        )
+        .track_scroll(&self.scroll)
+        .size_full();
+        let buttons = match mode {
+            Mode::Deploy => h_flex().gap_2().child(
+                Button::new("sf-confirm", confirm_label)
+                    .style(ButtonStyle::Filled)
+                    .disabled(!can_confirm)
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm(false, window, cx))),
+            ),
+            Mode::Retrieve => h_flex()
+                .gap_2()
+                .child(
+                    Button::new("sf-confirm", confirm_label)
+                        .disabled(!can_confirm)
+                        .on_click(cx.listener(|this, _, window, cx| this.confirm(false, window, cx))),
+                )
+                .child(
+                    Button::new("sf-merge", "Retrieve for Merge")
+                        .style(ButtonStyle::Filled)
+                        .disabled(!can_confirm)
+                        .on_click(cx.listener(|this, _, window, cx| this.confirm(true, window, cx))),
+                ),
+        };
+        v_flex()
+            .key_context("SalesforceScope")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
+            .elevation_3(cx)
+            .w(px(1100.))
+            .h(px(790.))
+            .max_w(gpui::relative(0.95))
+            .max_h(gpui::relative(0.9))
+            .p_3()
+            .gap_2()
+            .child(Headline::new(title).size(HeadlineSize::Small))
+            .child(labeled("Connection:", div().w(px(520.)).child(self.org.clone()).into_any_element()))
+            .child(labeled(
+                "Contents:",
+                DropdownMenu::new("sf-contents", contents_label, self.contents_menu.clone())
+                    .style(DropdownStyle::Outlined)
+                    .trigger_size(ButtonSize::Compact)
+                    .into_any_element(),
+            ))
+            .child(options)
+            .child(toolbar)
+            .child(div().flex_1().min_h_0().border_1().border_color(border).rounded_sm().child(tree))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(Label::new("Legend").color(Color::Muted))
+                    .child(Label::new("Local Only").color(Color::Created))
+                    .child(Label::new("Local + Server").color(Color::Info))
+                    .child(Label::new("Server Only").color(Color::Deleted)),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(Label::new(self.footer_note(cx)).color(Color::Muted).size(LabelSize::Small))
+                            .child(
+                                Button::new("sf-update", "⟳ Update now")
+                                    .style(ButtonStyle::Subtle)
+                                    .label_size(LabelSize::Small)
+                                    .disabled(self.loading_server)
+                                    .on_click(cx.listener(|this, _, _, cx| this.load_server(true, cx))),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(Button::new("sf-cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))))
+                            .child(buttons),
+                    ),
+            )
+    }
+}

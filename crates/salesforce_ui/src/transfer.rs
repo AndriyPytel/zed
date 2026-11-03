@@ -1,0 +1,401 @@
+use crate::inventory::parse_package_dirs;
+use crate::scope::Key;
+use crate::sf::run_sf_envelope;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Default)]
+pub struct DeployOptions {
+    pub ignore_errors: bool,
+    pub ignore_warnings: bool,
+    pub check_only: bool,
+    pub test_level: Option<&'static str>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Job {
+    Deploy { keys: Vec<Key>, options: DeployOptions, username: String },
+    Retrieve { keys: Vec<Key>, username: String, source_root: String },
+    RetrieveForMerge { keys: Vec<Key>, username: String, source_root: String },
+    Push { username: Option<String> },
+    Pull { username: Option<String> },
+}
+
+pub struct JobOutput {
+    pub text: String,
+    pub diffs: Vec<(PathBuf, PathBuf)>,
+}
+
+fn metadata_args(keys: &[Key]) -> Vec<String> {
+    keys.iter()
+        .flat_map(|(type_name, name)| ["--metadata".to_string(), format!("{type_name}:{name}")])
+        .collect()
+}
+
+fn org_args(username: Option<&str>) -> Vec<String> {
+    username
+        .map(|username| vec!["--target-org".to_string(), username.to_string()])
+        .unwrap_or_default()
+}
+
+pub fn deploy_args(keys: &[Key], options: &DeployOptions, username: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["project", "deploy", "start", "--wait", "30"]
+        .map(str::to_string)
+        .to_vec();
+    args.extend(metadata_args(keys));
+    for (enabled, flag) in [
+        (options.ignore_errors, "--ignore-errors"),
+        (options.ignore_warnings, "--ignore-warnings"),
+        (options.check_only, "--dry-run"),
+    ] {
+        if enabled {
+            args.push(flag.to_string());
+        }
+    }
+    if let Some(level) = options.test_level {
+        args.extend(["--test-level".to_string(), level.to_string()]);
+    }
+    args.extend(org_args(Some(username)));
+    args
+}
+
+pub fn retrieve_args(keys: &[Key], username: &str, output_dir: Option<&Path>) -> Vec<String> {
+    let mut args: Vec<String> = ["project", "retrieve", "start", "--wait", "30"]
+        .map(str::to_string)
+        .to_vec();
+    args.extend(metadata_args(keys));
+    if let Some(dir) = output_dir {
+        args.extend(["--output-dir".to_string(), dir.to_string_lossy().into_owned()]);
+    }
+    args.extend(org_args(Some(username)));
+    args
+}
+
+pub fn tracking_args(verb: &str, username: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = ["project", verb, "start", "--wait", "30"].map(str::to_string).to_vec();
+    args.extend(org_args(username));
+    args
+}
+
+fn strip_position(error: &str) -> &str {
+    match error.rfind(" (") {
+        Some(index) if error.ends_with(')') && error[index + 2..error.len() - 1].contains(':') => &error[..index],
+        _ => error,
+    }
+}
+
+pub fn render_result(title: &str, envelope: &Value) -> (bool, String) {
+    let mut lines = vec![title.to_string()];
+    let result = &envelope["result"];
+    let success = envelope["status"].as_i64() == Some(0);
+    if !result.is_object() {
+        let message = envelope["message"].as_str().unwrap_or("sf command failed");
+        lines.push(format!("Error: {message}"));
+        return (false, lines.join("\n"));
+    }
+    if let Some(status) = result["status"].as_str() {
+        lines.push(format!("Status: {status}"));
+    }
+    if let (Some(done), Some(total)) = (
+        result["numberComponentsDeployed"].as_u64(),
+        result["numberComponentsTotal"].as_u64(),
+    ) {
+        let errors = result["numberComponentErrors"].as_u64().unwrap_or(0);
+        lines.push(format!("Components: {done}/{total} deployed, {errors} with errors"));
+    }
+    let files = result["files"].as_array().cloned().unwrap_or_default();
+    let (failed, others): (Vec<&Value>, Vec<&Value>) = files
+        .iter()
+        .partition(|file| file["state"].as_str() == Some("Failed"));
+    for file in others {
+        lines.push(format!(
+            "{:<9} {} {}  {}",
+            file["state"].as_str().unwrap_or(""),
+            file["type"].as_str().unwrap_or(""),
+            file["fullName"].as_str().unwrap_or(""),
+            file["filePath"].as_str().unwrap_or("")
+        ));
+    }
+    if !failed.is_empty() {
+        lines.push(String::new());
+        lines.push("Failures:".to_string());
+    }
+    for file in failed {
+        let path = file["filePath"].as_str().unwrap_or_else(|| file["fullName"].as_str().unwrap_or(""));
+        let message = file["error"].as_str().map(strip_position).unwrap_or("failed");
+        match (file["lineNumber"].as_u64(), file["columnNumber"].as_u64()) {
+            (Some(line), Some(column)) => lines.push(format!("{path}:{line}:{column} {message}")),
+            (Some(line), None) => lines.push(format!("{path}:{line} {message}")),
+            _ => lines.push(format!("{path} {message}")),
+        }
+    }
+    for failure in result["details"]["runTestResult"]["failures"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "Test failure: {}.{} {}",
+            failure["name"].as_str().unwrap_or(""),
+            failure["methodName"].as_str().unwrap_or(""),
+            failure["message"].as_str().unwrap_or("")
+        ));
+    }
+    for message in result["messages"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "Warning: {} {}",
+            message["fileName"].as_str().unwrap_or(""),
+            message["problem"].as_str().unwrap_or("")
+        ));
+    }
+    (success && result["success"].as_bool().unwrap_or(true), lines.join("\n"))
+}
+
+fn result_files(envelope: &Value) -> Vec<(String, PathBuf)> {
+    envelope["result"]["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| {
+            let state = file["state"].as_str()?.to_string();
+            Some((state, PathBuf::from(file["filePath"].as_str()?)))
+        })
+        .collect()
+}
+
+/// New components land in the default package directory; moving them keeps `source_root` the home of unmatched files.
+pub fn relocated(path: &Path, root: &Path, default_dir: &str, source_root: &str) -> Option<PathBuf> {
+    if default_dir == source_root {
+        return None;
+    }
+    let tail = path.strip_prefix(root.join(default_dir)).ok()?;
+    Some(root.join(source_root).join(tail))
+}
+
+fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            walk_files(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+pub struct MergePlan {
+    pub diffs: Vec<(PathBuf, PathBuf)>,
+    pub added: Vec<PathBuf>,
+    pub unchanged: usize,
+}
+
+/// Retrieved files are matched to local ones by their path under the output directory.
+pub fn plan_merge(root: &Path, package_dirs: &[String], output_dir: &Path, retrieved: &[PathBuf], source_root: &str) -> MergePlan {
+    let mut local = Vec::new();
+    for dir in package_dirs {
+        walk_files(&root.join(dir), &mut local);
+    }
+    let mut plan = MergePlan { diffs: Vec::new(), added: Vec::new(), unchanged: 0 };
+    for file in retrieved {
+        let Ok(relative) = file.strip_prefix(output_dir) else {
+            continue;
+        };
+        match local.iter().find(|candidate| candidate.ends_with(relative)) {
+            Some(existing) if std::fs::read(existing).ok() == std::fs::read(file).ok() => plan.unchanged += 1,
+            Some(existing) => plan.diffs.push((existing.clone(), file.clone())),
+            None => {
+                let base = root.join(source_root);
+                let base = if base.join("main/default").is_dir() { base.join("main/default") } else { base };
+                let target = base.join(relative);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
+                if std::fs::copy(file, &target).is_ok() {
+                    plan.added.push(target);
+                }
+            }
+        }
+    }
+    plan
+}
+
+pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
+    let project_json = std::fs::read_to_string(root.join("sfdx-project.json")).unwrap_or_default();
+    let package_dirs = parse_package_dirs(&project_json);
+    let default_dir = package_dirs.first().cloned().unwrap_or_default();
+    let run = |args: Vec<String>| {
+        let root = root.clone();
+        async move {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            run_sf_envelope(&refs, &root).await
+        }
+    };
+    let failed = |title: &str, error: anyhow::Error| JobOutput {
+        text: format!("{title}\nError: {error}"),
+        diffs: Vec::new(),
+    };
+    match job {
+        Job::Deploy { keys, options, username } => {
+            let title = format!(
+                "{} {} components to {username}",
+                if options.check_only { "Validating" } else { "Deploying" },
+                keys.len()
+            );
+            match run(deploy_args(&keys, &options, &username)).await {
+                Ok(envelope) => JobOutput { text: render_result(&title, &envelope).1, diffs: Vec::new() },
+                Err(error) => failed(&title, error),
+            }
+        }
+        Job::Push { username } => {
+            let title = "Pushing metadata with source tracking";
+            match run(tracking_args("deploy", username.as_deref())).await {
+                Ok(envelope) => JobOutput { text: render_result(title, &envelope).1, diffs: Vec::new() },
+                Err(error) => failed(title, error),
+            }
+        }
+        Job::Pull { username } => {
+            let title = "Pulling metadata with source tracking";
+            match run(tracking_args("retrieve", username.as_deref())).await {
+                Ok(envelope) => JobOutput { text: render_result(title, &envelope).1, diffs: Vec::new() },
+                Err(error) => failed(title, error),
+            }
+        }
+        Job::Retrieve { keys, username, source_root } => {
+            let title = format!("Retrieving {} components from {username}", keys.len());
+            match run(retrieve_args(&keys, &username, None)).await {
+                Ok(envelope) => {
+                    let mut moved = Vec::new();
+                    for (state, path) in result_files(&envelope) {
+                        if state != "Created" {
+                            continue;
+                        }
+                        if let Some(target) = relocated(&path, &root, &default_dir, &source_root) {
+                            if let Some(parent) = target.parent() {
+                                std::fs::create_dir_all(parent).ok();
+                            }
+                            if std::fs::rename(&path, &target).is_ok() {
+                                moved.push(format!("Moved {} -> {}", path.display(), target.display()));
+                            }
+                        }
+                    }
+                    let mut text = render_result(&title, &envelope).1;
+                    for line in moved {
+                        text.push('\n');
+                        text.push_str(&line);
+                    }
+                    JobOutput { text, diffs: Vec::new() }
+                }
+                Err(error) => failed(&title, error),
+            }
+        }
+        Job::RetrieveForMerge { keys, username, source_root } => {
+            let title = format!("Retrieving {} components from {username} for merge", keys.len());
+            let output_dir = root.join(".sf/zed-merge");
+            std::fs::remove_dir_all(&output_dir).ok();
+            match run(retrieve_args(&keys, &username, Some(&output_dir))).await {
+                Ok(envelope) => {
+                    let retrieved: Vec<PathBuf> = result_files(&envelope).into_iter().map(|(_, path)| path).collect();
+                    let plan = plan_merge(&root, &package_dirs, &output_dir, &retrieved, &source_root);
+                    let mut text = render_result(&title, &envelope).1;
+                    text.push_str(&format!("\n\n{} differ, {} unchanged, {} added", plan.diffs.len(), plan.unchanged, plan.added.len()));
+                    for (local, _) in &plan.diffs {
+                        text.push_str(&format!("\nDiff: {}", local.display()));
+                    }
+                    for added in &plan.added {
+                        text.push_str(&format!("\nAdded: {}", added.display()));
+                    }
+                    JobOutput { text, diffs: plan.diffs }
+                }
+                Err(error) => failed(&title, error),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn keys() -> Vec<Key> {
+        vec![("ApexClass".into(), "A".into()), ("Layout".into(), "Account-My Layout".into())]
+    }
+
+    #[test]
+    fn deploy_arguments() {
+        let options = DeployOptions { ignore_errors: true, check_only: true, test_level: Some("RunLocalTests"), ..Default::default() };
+        let args = deploy_args(&keys(), &options, "me@x.com");
+        assert_eq!(
+            args.join(" "),
+            "project deploy start --wait 30 --metadata ApexClass:A --metadata Layout:Account-My Layout --ignore-errors --dry-run --test-level RunLocalTests --target-org me@x.com"
+        );
+    }
+
+    #[test]
+    fn retrieve_arguments() {
+        let args = retrieve_args(&keys()[..1], "me@x.com", Some(Path::new("/p/.sf/zed-merge")));
+        assert_eq!(
+            args.join(" "),
+            "project retrieve start --wait 30 --metadata ApexClass:A --output-dir /p/.sf/zed-merge --target-org me@x.com"
+        );
+        assert_eq!(tracking_args("deploy", None).join(" "), "project deploy start --wait 30");
+    }
+
+    #[test]
+    fn failed_deploy_lists_file_line_column() {
+        let (success, text) = render_result("t", &fixture("deploy_failed.json"));
+        assert!(!success);
+        assert!(text.contains("force-app/main/default/classes/ZedHello.cls:3:9 Illegal conversion from Integer to String"));
+        assert!(!text.contains("(3:9)"));
+        assert!(text.contains("Components: 0/1 deployed, 1 with errors"));
+    }
+
+    #[test]
+    fn successful_deploy_lists_files() {
+        let (success, text) = render_result("t", &fixture("deploy_ok.json"));
+        assert!(success);
+        assert!(text.contains("Created   ApexClass ZedHello"));
+        assert!(!text.contains("Failures"));
+    }
+
+    #[test]
+    fn error_without_result_shows_message() {
+        let envelope = serde_json::json!({"status": 1, "message": "No authorization"});
+        assert_eq!(render_result("t", &envelope), (false, "t\nError: No authorization".to_string()));
+    }
+
+    #[test]
+    fn retrieve_files_and_relocation() {
+        let files = result_files(&fixture("retrieve_ok.json"));
+        assert_eq!(files.len(), 2);
+        let root = Path::new("/p");
+        let moved = relocated(Path::new("/p/force-app/main/default/classes/X.cls"), root, "force-app", "other").unwrap();
+        assert_eq!(moved, Path::new("/p/other/main/default/classes/X.cls"));
+        assert!(relocated(Path::new("/p/force-app/a"), root, "force-app", "force-app").is_none());
+    }
+
+    #[test]
+    fn merge_plan_diffs_changed_and_adds_unmatched() {
+        let root = std::env::temp_dir().join(format!("zed-sf-merge-{}", std::process::id()));
+        let local_dir = root.join("force-app/main/default/classes");
+        let out = root.join(".sf/zed-merge/classes");
+        std::fs::create_dir_all(&local_dir).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(local_dir.join("A.cls"), "old").unwrap();
+        std::fs::write(local_dir.join("S.cls"), "same").unwrap();
+        for (name, body) in [("A.cls", "new"), ("S.cls", "same"), ("N.cls", "n")] {
+            std::fs::write(out.join(name), body).unwrap();
+        }
+        let retrieved: Vec<PathBuf> = ["A.cls", "S.cls", "N.cls"].iter().map(|n| out.join(n)).collect();
+        let plan = plan_merge(&root, &["force-app".into()], &root.join(".sf/zed-merge"), &retrieved, "force-app");
+        let added_exists = root.join("force-app/main/default/classes/N.cls").exists();
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(plan.diffs.len(), 1);
+        assert_eq!(plan.unchanged, 1);
+        assert_eq!(plan.added.len(), 1);
+        assert!(added_exists);
+    }
+}

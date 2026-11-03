@@ -998,3 +998,23 @@ pub mod git_panel {
         ]
     );
 }
+
+pub mod salesforce {
+    use gpui::Action;
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+
+    /// Opens the Salesforce deployment scope for a file or folder.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct DeployPath {
+        pub path: String,
+    }
+
+    /// Opens the Salesforce retrieval scope for a file or folder.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct RetrievePath {
+        pub path: String,
+    }
+}

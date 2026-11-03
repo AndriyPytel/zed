@@ -1161,6 +1161,9 @@ impl ProjectPanel {
                 && (cfg!(target_os = "windows")
                     || (settings.hide_root && visible_worktrees_count == 1));
             let should_show_compare = !is_dir && self.file_abs_paths_to_diff(cx).is_some();
+            let salesforce_path = worktree
+                .entry_for_path(RelPath::from_unix_str("sfdx-project.json").unwrap())
+                .map(|_| worktree.absolutize(&entry.path).to_string_lossy().into_owned());
 
             let (has_git_repo, has_history) = {
                 let project_path = project::ProjectPath {
@@ -1224,6 +1227,19 @@ impl ProjectPanel {
                             .when(should_show_compare, |menu| {
                                 menu.separator()
                                     .action("Compare Marked Files", Box::new(CompareMarkedFiles))
+                            })
+                            .when_some(salesforce_path, |menu, path| {
+                                menu.separator()
+                                    .action(
+                                        "Deploy to Server…",
+                                        Box::new(zed_actions::salesforce::DeployPath {
+                                            path: path.clone(),
+                                        }),
+                                    )
+                                    .action(
+                                        "Retrieve from Server…",
+                                        Box::new(zed_actions::salesforce::RetrievePath { path }),
+                                    )
                             })
                             .separator()
                             .action("Cut", Box::new(Cut))

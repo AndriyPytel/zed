@@ -13,6 +13,19 @@ pub fn sf_path() -> String {
 /// error envelope on stdout and exits non-zero, so stdout is parsed before the exit status.
 /// `SF_TEMP_SHOW_SECRETS` stops `sf org display` from redacting the access token the SOAP call needs.
 pub async fn run_sf(args: &[&str], cwd: &Path) -> Result<Value> {
+    let (stdout, stderr) = sf_output(args, cwd).await?;
+    parse_envelope(&stdout, &stderr)
+}
+
+/// Same as `run_sf` but returns the whole envelope, because a failed deploy carries its component results in `result`.
+pub async fn run_sf_envelope(args: &[&str], cwd: &Path) -> Result<Value> {
+    let (stdout, stderr) = sf_output(args, cwd).await?;
+    serde_json::from_slice(&stdout).map_err(|_| {
+        anyhow!("sf returned no JSON: {}", stderr.lines().next().unwrap_or("empty output"))
+    })
+}
+
+async fn sf_output(args: &[&str], cwd: &Path) -> Result<(Vec<u8>, String)> {
     let output = new_command("sf")
         .args(args)
         .arg("--json")
@@ -23,7 +36,7 @@ pub async fn run_sf(args: &[&str], cwd: &Path) -> Result<Value> {
         .output()
         .await
         .map_err(|error| anyhow!("failed to start sf: {error}"))?;
-    parse_envelope(&output.stdout, &String::from_utf8_lossy(&output.stderr))
+    Ok((output.stdout, String::from_utf8_lossy(&output.stderr).into_owned()))
 }
 
 pub fn parse_envelope(stdout: &[u8], stderr: &str) -> Result<Value> {

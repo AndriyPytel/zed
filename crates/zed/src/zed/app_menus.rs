@@ -292,6 +292,18 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
             ],
         },
         Menu {
+            name: "Salesforce".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("Deploy Modified…", salesforce_ui::DeployModified),
+                MenuItem::action("Deploy All…", salesforce_ui::DeployAll),
+                MenuItem::action("Retrieve…", salesforce_ui::Retrieve),
+                MenuItem::separator(),
+                MenuItem::action("Push Metadata", salesforce_ui::PushMetadata),
+                MenuItem::action("Pull Metadata", salesforce_ui::PullMetadata),
+            ],
+        },
+        Menu {
             name: "Window".into(),
             disabled: false,
             items: vec![

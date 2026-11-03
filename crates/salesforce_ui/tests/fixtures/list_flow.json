@@ -1,0 +1,20 @@
+{
+ "status": 0,
+ "result": [
+  {
+   "createdById": "005WU00001AoBLNYA3",
+   "createdByName": "Andrii Pytel",
+   "createdDate": "2026-10-29T14:18:33.000Z",
+   "fileName": "flows/FSL__Send_Email_For_Automated_Bundling_Failures.flow",
+   "fullName": "FSL__Send_Email_For_Automated_Bundling_Failures",
+   "id": "301WU00002Ia6JXYAZ",
+   "lastModifiedById": "005WU00001AoBLNYA3",
+   "lastModifiedByName": "Andrii Pytel",
+   "lastModifiedDate": "2026-10-29T14:22:16.000Z",
+   "manageableState": "installed",
+   "namespacePrefix": "FSL",
+   "type": "Flow"
+  }
+ ],
+ "warnings": []
+}
