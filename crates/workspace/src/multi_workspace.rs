@@ -300,6 +300,9 @@ struct HeldWorkspace {
     workspace: Entity<Workspace>,
     pinned: bool,
     activated_at: Option<u64>,
+    /// Set while this workspace is in the background with its language
+    /// servers stopped, so they are restarted when it is displayed again.
+    language_servers_stopped: bool,
 }
 
 pub struct MultiWorkspace {
@@ -371,6 +374,7 @@ impl MultiWorkspace {
                 workspace,
                 pinned: false,
                 activated_at: Some(0),
+                language_servers_stopped: false,
             }],
             project_groups: Vec::new(),
             active_workspace_id,
@@ -775,6 +779,7 @@ impl MultiWorkspace {
             workspace,
             pinned: false,
             activated_at: None,
+            language_servers_stopped: false,
         });
         self.held.len() - 1
     }
@@ -1365,6 +1370,9 @@ impl MultiWorkspace {
             .map_or(0, |max| max + 1);
         self.held[displayed].activated_at = Some(stamp);
 
+        self.stop_background_language_servers(&old_active_workspace, cx);
+        self.restart_stopped_language_servers(&workspace, cx);
+
         if !should_retain_workspaces && !old_active_was_retained {
             self.detach_workspace(&old_active_workspace, cx);
         }
@@ -1381,6 +1389,45 @@ impl MultiWorkspace {
         self.serialize(cx);
         self.focus_active_workspace(window, cx);
         cx.notify();
+    }
+
+    fn stop_background_language_servers(
+        &mut self,
+        workspace: &Entity<Workspace>,
+        cx: &mut Context<Self>,
+    ) {
+        let project = workspace.read(cx).project().clone();
+        if !project.read(cx).is_local() {
+            return;
+        }
+        if let Some(index) = self.held_index(workspace) {
+            self.held[index].language_servers_stopped = true;
+        }
+        project
+            .read(cx)
+            .lsp_store()
+            .update(cx, |lsp_store, cx| lsp_store.stop_all_language_servers(cx));
+    }
+
+    fn restart_stopped_language_servers(
+        &mut self,
+        workspace: &Entity<Workspace>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.held_index(workspace) else {
+            return;
+        };
+        if !std::mem::take(&mut self.held[index].language_servers_stopped) {
+            return;
+        }
+        workspace
+            .read(cx)
+            .project()
+            .read(cx)
+            .lsp_store()
+            .update(cx, |lsp_store, cx| {
+                lsp_store.restart_all_language_servers(cx)
+            });
     }
 
     /// Promotes the currently active workspace to persistent if it is
@@ -2206,11 +2253,11 @@ impl Render for MultiWorkspace {
                         .overflow_hidden()
                         .child(self.workspace().clone()),
                 )
-                .child(self.workspace().read(cx).render_right_stripe(
-                    sessions_button,
-                    window,
-                    cx,
-                ))
+                .child(
+                    self.workspace()
+                        .read(cx)
+                        .render_right_stripe(sessions_button, window, cx),
+                )
                 .child(self.workspace().read(cx).modal_layer.clone())
                 .children(self.sidebar_overlay.as_ref().map(|view| {
                     deferred(div().absolute().size_full().inset_0().occlude().child(
