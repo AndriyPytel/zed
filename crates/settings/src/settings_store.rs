@@ -3444,4 +3444,30 @@ mod tests {
         assert!(user_schema_str.contains("\"auto_update\""));
         assert!(!project_schema_str.contains("\"auto_update\""));
     }
+
+    #[gpui::test]
+    fn test_json_schema_includes_agent_ai_usage_command(cx: &mut App) {
+        SettingsStore::test(cx);
+
+        let schema = SettingsStore::json_schema(&SettingsJsonSchemaParams {
+            language_names: &[],
+            font_names: &[],
+            theme_names: &[],
+            icon_theme_names: &[],
+            lsp_adapter_names: &[],
+            action_names: &[],
+            action_documentation: &HashMap::default(),
+            deprecations: &HashMap::default(),
+            deprecation_messages: &HashMap::default(),
+        });
+
+        let command = schema
+            .pointer("/$defs/AiUsageSettingsContent/properties/command")
+            .expect("schema should describe agent.ai_usage.command");
+        assert!(command.get("description").is_some());
+        assert_eq!(
+            schema.pointer("/$defs/AgentSettingsContent/properties/ai_usage/anyOf/0/$ref"),
+            Some(&serde_json::json!("#/$defs/AiUsageSettingsContent"))
+        );
+    }
 }
