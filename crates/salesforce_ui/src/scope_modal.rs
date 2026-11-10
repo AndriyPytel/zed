@@ -27,6 +27,7 @@ use workspace::{ModalView, Toast, Workspace, notifications::NotificationId};
 
 pub const TEST_LEVELS: [&str; 5] = ["<Default>", "NoTestRun", "RunSpecifiedTests", "RunLocalTests", "RunAllTestsInOrg"];
 const SPECIFIED_TESTS_LEVEL: usize = 2;
+const DISCLOSURE_WIDTH: f32 = 22.;
 const CONTENTS: [&str; 4] = ["Custom", "Modified", "All", "Git diff since…"];
 const ALL_CONTENTS: [Contents; 4] = [Contents::Custom, Contents::Modified, Contents::All, Contents::GitDiff];
 
@@ -975,7 +976,7 @@ impl ScopeModal {
             NodeKind::Root => (IconName::FolderOpen, Color::Default, false),
         };
         let disclosure = if is_leaf {
-            div().w(px(20.)).into_any_element()
+            div().into_any_element()
         } else {
             IconButton::new(("sf-toggle", index), if node.expanded { IconName::ChevronDown } else { IconName::ChevronRight })
                 .icon_size(IconSize::XSmall)
@@ -989,10 +990,10 @@ impl ScopeModal {
             .id(("sf-row", index))
             .h(px(24.))
             .w_full()
-            .pl(px(8. + node.depth as f32 * 20.))
+            .pl(px(8. + node.depth as f32 * DISCLOSURE_WIDTH))
             .gap_1p5()
             .items_center()
-            .child(disclosure)
+            .child(h_flex().w(px(DISCLOSURE_WIDTH)).flex_none().justify_center().child(disclosure))
             .child(Checkbox::new(("sf-check", index), state).on_click(cx.listener(move |this, _, _, cx| {
                 this.tree.toggle(index, &this.filters);
                 this.contents = Contents::Custom;
@@ -1180,6 +1181,7 @@ impl Render for ScopeModal {
                     "Saved:",
                     h_flex()
                         .gap_2()
+                        .items_center()
                         .child(
                             DropdownMenu::new(
                                 "sf-saved",
@@ -1218,6 +1220,7 @@ impl Render for ScopeModal {
                 "Contents:",
                 h_flex()
                     .gap_2()
+                    .items_center()
                     .child(
                         DropdownMenu::new("sf-contents", contents_label, self.contents_menu.clone())
                             .style(DropdownStyle::Outlined)
