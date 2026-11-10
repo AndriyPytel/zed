@@ -2245,7 +2245,12 @@ impl ThreadView {
                     .join(" ");
                 let text = text.lines().next().unwrap_or("").trim();
                 if !text.is_empty() {
-                    let title: SharedString = util::truncate_and_trailoff(text, 200).into();
+                    let mut words = text.split_whitespace();
+                    let mut title = words.by_ref().take(6).collect::<Vec<_>>().join(" ");
+                    if words.next().is_some() {
+                        title.push('…');
+                    }
+                    let title: SharedString = util::truncate_and_trailoff(&title, 48).into();
                     thread.update(cx, |thread, cx| {
                         thread.set_provisional_title(title, cx);
                     })?;

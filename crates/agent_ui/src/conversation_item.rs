@@ -59,7 +59,11 @@ impl Item for ConversationItem {
     }
 
     fn tab_content_text(&self, _detail: usize, cx: &App) -> SharedString {
-        self.conversation_view.read(cx).title(cx)
+        util::truncate_and_trailoff(&self.conversation_view.read(cx).title(cx), 30).into()
+    }
+
+    fn tab_tooltip_text(&self, cx: &App) -> Option<SharedString> {
+        Some(self.conversation_view.read(cx).title(cx))
     }
 
     fn tab_icon(&self, _window: &Window, _cx: &App) -> Option<Icon> {
