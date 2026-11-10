@@ -1200,8 +1200,10 @@ async fn test_switching_projects_with_sidebar_closed_retains_old_active_workspac
 async fn test_switching_projects_stops_old_workspace_language_servers(cx: &mut TestAppContext) {
     init_test(cx);
     let fs = FakeFs::new(cx.executor());
-    fs.insert_tree(path!("/root_a"), json!({ "a.cls": "" })).await;
-    fs.insert_tree(path!("/root_b"), json!({ "b.cls": "" })).await;
+    fs.insert_tree(path!("/root_a"), json!({ "a.cls": "" }))
+        .await;
+    fs.insert_tree(path!("/root_b"), json!({ "b.cls": "" }))
+        .await;
     let project_a = Project::test(fs.clone(), [path!("/root_a").as_ref()], cx).await;
     let project_b = Project::test(fs, [path!("/root_b").as_ref()], cx).await;
 
@@ -1249,8 +1251,8 @@ async fn test_switching_projects_stops_old_workspace_language_servers(cx: &mut T
     };
     assert_eq!(running_servers(&project_a, cx), 1);
 
-    let (multi_workspace, cx) = cx
-        .add_window_view(|window, cx| MultiWorkspace::test_new(project_a.clone(), window, cx));
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project_a.clone(), window, cx));
     let workspace_a = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
     let workspace_b = multi_workspace.update_in(cx, |mw, window, cx| {
         mw.test_add_workspace(project_b.clone(), window, cx)
@@ -1264,7 +1266,9 @@ async fn test_switching_projects_stops_old_workspace_language_servers(cx: &mut T
     );
     assert_eq!(running_servers(&project_b, cx), 1);
 
-    multi_workspace.update_in(cx, |mw, window, cx| mw.activate(workspace_a, None, window, cx));
+    multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.activate(workspace_a, None, window, cx)
+    });
     cx.run_until_parked();
 
     assert_eq!(
