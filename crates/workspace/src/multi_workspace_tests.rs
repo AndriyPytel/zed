@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use super::*;
 use crate::item::test::TestItem;
@@ -6,6 +6,7 @@ use agent_settings::AgentSettings;
 use client::proto;
 use fs::{FakeFs, Fs};
 use gpui::{TestAppContext, VisualTestContext};
+use language::{FakeLspAdapter, Language, LanguageConfig, LanguageMatcher};
 use project::DisableAiSettings;
 use serde_json::json;
 use settings::{Settings, SettingsStore};
@@ -1193,6 +1194,86 @@ async fn test_switching_projects_with_sidebar_closed_retains_old_active_workspac
         workspace_a.read_with(cx, |workspace, _cx| workspace.session_id().is_some()),
         "the previous active workspace should remain attached when switching away with the sidebar closed"
     );
+}
+
+#[gpui::test]
+async fn test_switching_projects_stops_old_workspace_language_servers(cx: &mut TestAppContext) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(path!("/root_a"), json!({ "a.cls": "" })).await;
+    fs.insert_tree(path!("/root_b"), json!({ "b.cls": "" })).await;
+    let project_a = Project::test(fs.clone(), [path!("/root_a").as_ref()], cx).await;
+    let project_b = Project::test(fs, [path!("/root_b").as_ref()], cx).await;
+
+    let mut fake_servers = Vec::new();
+    for project in [&project_a, &project_b] {
+        let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+        language_registry.add(Arc::new(Language::new(
+            LanguageConfig {
+                name: "Apex".into(),
+                matcher: LanguageMatcher {
+                    path_suffixes: vec!["cls".into()],
+                    ..Default::default()
+                }
+                .into(),
+                ..Default::default()
+            },
+            None,
+        )));
+        fake_servers.push(language_registry.register_fake_lsp("Apex", FakeLspAdapter::default()));
+    }
+
+    let (_buffer_a, _handle_a) = project_a
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/root_a/a.cls"), cx)
+        })
+        .await
+        .unwrap();
+    fake_servers[0].next().await.unwrap();
+    let (_buffer_b, _handle_b) = project_b
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/root_b/b.cls"), cx)
+        })
+        .await
+        .unwrap();
+    fake_servers[1].next().await.unwrap();
+
+    let running_servers = |project: &Entity<Project>, cx: &mut TestAppContext| {
+        project.read_with(cx, |project, cx| {
+            project
+                .lsp_store()
+                .read(cx)
+                .language_server_statuses()
+                .count()
+        })
+    };
+    assert_eq!(running_servers(&project_a, cx), 1);
+
+    let (multi_workspace, cx) = cx
+        .add_window_view(|window, cx| MultiWorkspace::test_new(project_a.clone(), window, cx));
+    let workspace_a = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+    let workspace_b = multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.test_add_workspace(project_b.clone(), window, cx)
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        running_servers(&project_a, cx),
+        0,
+        "the replaced project must not keep its language server"
+    );
+    assert_eq!(running_servers(&project_b, cx), 1);
+
+    multi_workspace.update_in(cx, |mw, window, cx| mw.activate(workspace_a, None, window, cx));
+    cx.run_until_parked();
+
+    assert_eq!(
+        running_servers(&project_a, cx),
+        1,
+        "returning to a project restarts its language server"
+    );
+    assert_eq!(running_servers(&project_b, cx), 0);
+    drop(workspace_b);
 }
 
 #[gpui::test]
