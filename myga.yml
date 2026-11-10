@@ -16,7 +16,7 @@ permissions:
   external_write: ask
 
 check:
-  - cargo test -p salesforce_ui -p apex_assist
+  - PATH=/opt/homebrew/opt/rustup/bin:$PATH cargo test -p salesforce_ui -p apex_assist
 
 articles:
   glossary: ZED-A-1
