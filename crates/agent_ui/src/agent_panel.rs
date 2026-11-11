@@ -39,6 +39,7 @@ use crate::ExpandMessageEditor;
 use crate::ManageProfiles;
 use crate::agent_connection_store::AgentConnectionStore;
 use crate::completion_provider::{AgentContextSelection, AgentContextSource};
+use crate::system_notifications;
 use crate::terminal_thread_metadata_store::{
     TerminalThreadMetadata, TerminalThreadMetadataStore, compose_terminal_thread_title,
     normalize_terminal_custom_title, terminal_title_without_prefix,
@@ -57,7 +58,7 @@ use crate::{
     conversation_view::{
         AcpThreadViewEvent, RootThreadUpdated, ThreadView, reset_fast_mode_warnings,
     },
-    ui::{AgentNotification, AgentNotificationEvent, EndTrialUpsell},
+    ui::EndTrialUpsell,
 };
 use agent_settings::AgentSettings;
 use ai_onboarding::AgentPanelOnboarding;
@@ -76,9 +77,8 @@ use fs::Fs;
 use futures::FutureExt as _;
 use gpui::{
     Action, Anchor, Animation, AnimationExt, AnyElement, App, AsyncWindowContext, ClipboardItem,
-    Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyContext, Pixels,
-    PlatformDisplay, Subscription, Task, TaskExt, WeakEntity, WindowHandle, prelude::*,
-    pulsating_between,
+    Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyContext, Pixels, Subscription,
+    Task, TaskExt, WeakEntity, prelude::*, pulsating_between,
 };
 use language::LanguageRegistry;
 use language_model::LanguageModelRegistry;
@@ -978,7 +978,7 @@ struct AgentTerminal {
     created_at: DateTime<Utc>,
     has_notification: bool,
     search_bar: Option<Entity<BufferSearchBar>>,
-    notification_windows: Vec<WindowHandle<AgentNotification>>,
+    notification_tag: Option<SharedString>,
     notification_subscriptions: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -2440,7 +2440,7 @@ impl AgentPanel {
             created_at: created_at.unwrap_or_else(Utc::now),
             has_notification: false,
             search_bar: None,
-            notification_windows: Vec::new(),
+            notification_tag: None,
             notification_subscriptions: Vec::new(),
             _subscriptions: vec![view_subscription, terminal_subscription],
         };
@@ -2860,7 +2860,7 @@ impl AgentPanel {
         let Some(terminal) = self.terminals.get(&terminal_id) else {
             return;
         };
-        if !terminal.notification_windows.is_empty() {
+        if terminal.notification_tag.is_some() {
             return;
         }
         let title = terminal.title(cx);
@@ -2869,31 +2869,21 @@ impl AgentPanel {
         }
         let settings = AgentSettings::get_global(cx);
         match settings.notify_when_agent_waiting {
-            NotifyWhenAgentWaiting::PrimaryScreen => {
+            NotifyWhenAgentWaiting::PrimaryScreen | NotifyWhenAgentWaiting::AllScreens => {
                 window.request_attention();
-                if let Some(primary) = cx.primary_display() {
-                    self.pop_up_terminal_notification(terminal_id, &title, primary, window, cx);
-                }
-            }
-            NotifyWhenAgentWaiting::AllScreens => {
-                window.request_attention();
-                for screen in cx.displays() {
-                    self.pop_up_terminal_notification(terminal_id, &title, screen, window, cx);
-                }
+                self.post_terminal_notification(terminal_id, title, window, cx);
             }
             NotifyWhenAgentWaiting::Never => {}
         }
     }
 
-    fn pop_up_terminal_notification(
+    fn post_terminal_notification(
         &mut self,
         terminal_id: TerminalId,
-        title: &SharedString,
-        screen: Rc<dyn PlatformDisplay>,
+        title: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let options = AgentNotification::window_options(screen, cx);
         let project_name = self.workspace.upgrade().and_then(|workspace| {
             workspace
                 .read(cx)
@@ -2903,79 +2893,66 @@ impl AgentPanel {
                 .next()
                 .map(|worktree| worktree.read(cx).root_name_str().to_string())
         });
-        let title = title.clone();
-        let Ok(screen_window) = cx.open_window(options, |_window, cx| {
-            cx.new(|_cx| AgentNotification::new(title, None, IconName::Terminal, project_name))
-        }) else {
-            return;
-        };
-        let Ok(pop_up) = screen_window.entity(cx) else {
+        let Some(handle) = window.window_handle().downcast::<MultiWorkspace>() else {
+            log::error!("root view should be a MultiWorkspace");
             return;
         };
 
-        let event_subscription = cx.subscribe_in(&pop_up, window, {
-            move |this, _, event: &AgentNotificationEvent, window, cx| match event {
-                AgentNotificationEvent::Accepted => {
-                    let Some(handle) = window.window_handle().downcast::<MultiWorkspace>() else {
-                        log::error!("root view should be a MultiWorkspace");
-                        return;
-                    };
-                    cx.activate(true);
+        let tag = SharedString::from(format!("agent-terminal-{}", terminal_id.to_key_string()));
+        let workspace = self.workspace.clone();
+        let this = cx.weak_entity();
 
-                    let workspace = this.workspace.clone();
-                    cx.defer(move |cx| {
-                        handle
-                            .update(cx, |multi_workspace, window, cx| {
-                                window.activate_window();
+        system_notifications::show(
+            tag.clone(),
+            title,
+            project_name.unwrap_or_default().into(),
+            move |cx| {
+                cx.activate(true);
+                handle
+                    .update(cx, |multi_workspace, window, cx| {
+                        window.activate_window();
 
-                                let Some(workspace) = workspace.upgrade() else {
-                                    return;
-                                };
-                                multi_workspace.activate(workspace.clone(), None, window, cx);
+                        let Some(workspace) = workspace.upgrade() else {
+                            return;
+                        };
+                        multi_workspace.activate(workspace.clone(), None, window, cx);
 
-                                workspace.update(cx, |workspace, cx| {
-                                    workspace.reveal_panel::<AgentPanel>(window, cx);
-                                    if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
-                                        panel.update(cx, |panel, cx| {
-                                            panel.activate_terminal(terminal_id, true, window, cx);
-                                        });
-                                    }
-                                    workspace.focus_panel::<AgentPanel>(window, cx);
+                        workspace.update(cx, |workspace, cx| {
+                            workspace.reveal_panel::<AgentPanel>(window, cx);
+                            if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
+                                panel.update(cx, |panel, cx| {
+                                    panel.activate_terminal(terminal_id, true, window, cx);
                                 });
-                            })
-                            .log_err();
-                    });
-
-                    this.dismiss_terminal_notifications(terminal_id, cx);
-                }
-                AgentNotificationEvent::Dismissed => {
-                    this.dismiss_terminal_notifications(terminal_id, cx);
-                }
-            }
-        });
-
-        let pop_up_weak = pop_up.downgrade();
-        let window_activation_subscription = cx.observe_window_activation(window, {
-            let pop_up_weak = pop_up_weak.clone();
-            move |this, window, cx| {
-                this.dismiss_terminal_pop_up_if_visible(terminal_id, &pop_up_weak, window, cx);
-            }
-        });
-
-        let multi_workspace_subscription = {
-            let pop_up_weak = pop_up_weak.clone();
-            window.root::<MultiWorkspace>().flatten().map(|mw| {
-                cx.observe_in(&mw, window, move |this, _, window, cx| {
-                    this.dismiss_terminal_pop_up_if_visible(terminal_id, &pop_up_weak, window, cx);
+                            }
+                            workspace.focus_panel::<AgentPanel>(window, cx);
+                        });
+                    })
+                    .log_err();
+                this.update(cx, |this, cx| {
+                    this.dismiss_terminal_notifications(terminal_id, cx)
                 })
+                .log_err();
+            },
+            cx,
+        );
+
+        let window_activation_subscription = cx.observe_window_activation(window, {
+            move |this, window, cx| {
+                this.dismiss_terminal_notification_if_visible(terminal_id, window, cx);
+            }
+        });
+
+        let multi_workspace_subscription = window.root::<MultiWorkspace>().flatten().map(|mw| {
+            cx.observe_in(&mw, window, move |this, _, window, cx| {
+                this.dismiss_terminal_notification_if_visible(terminal_id, window, cx);
             })
-        };
+        });
 
         let this_panel = cx.entity();
         let agent_panel_subscription = cx.subscribe_in(&this_panel, window, {
             move |this, _, event: &AgentPanelEvent, window, cx| match event {
                 AgentPanelEvent::ActiveViewChanged | AgentPanelEvent::ActiveViewFocused => {
-                    this.dismiss_terminal_pop_up_if_visible(terminal_id, &pop_up_weak, window, cx);
+                    this.dismiss_terminal_notification_if_visible(terminal_id, window, cx);
                 }
                 AgentPanelEvent::EntryChanged
                 | AgentPanelEvent::TerminalCloseRequested { .. }
@@ -2984,13 +2961,10 @@ impl AgentPanel {
         });
 
         let Some(terminal) = self.terminals.get_mut(&terminal_id) else {
-            screen_window
-                .update(cx, |_, window, _| window.remove_window())
-                .ok();
+            system_notifications::dismiss(&tag, cx);
             return;
         };
-        terminal.notification_windows.push(screen_window);
-        terminal.notification_subscriptions.push(event_subscription);
+        terminal.notification_tag = Some(tag);
         terminal
             .notification_subscriptions
             .push(window_activation_subscription);
@@ -3006,14 +2980,9 @@ impl AgentPanel {
         let Some(terminal) = self.terminals.get_mut(&terminal_id) else {
             return;
         };
-        let windows = std::mem::take(&mut terminal.notification_windows);
         terminal.notification_subscriptions.clear();
-        for window in windows {
-            window
-                .update(cx, |_, window, _| {
-                    window.remove_window();
-                })
-                .ok();
+        if let Some(tag) = terminal.notification_tag.take() {
+            system_notifications::dismiss(&tag, cx);
         }
     }
 
@@ -3032,7 +3001,7 @@ impl AgentPanel {
         let had_terminal_notifications = self
             .terminals
             .values()
-            .any(|t| !t.notification_windows.is_empty());
+            .any(|t| t.notification_tag.is_some());
         if had_terminal_notifications {
             self.dismiss_all_terminal_notifications(cx);
             dismissed = true;
@@ -3089,10 +3058,9 @@ impl AgentPanel {
         })
     }
 
-    fn dismiss_terminal_pop_up_if_visible(
+    fn dismiss_terminal_notification_if_visible(
         &mut self,
         terminal_id: TerminalId,
-        pop_up: &WeakEntity<AgentNotification>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3107,11 +3075,7 @@ impl AgentPanel {
             cx.emit(AgentPanelEvent::EntryChanged);
             cx.notify();
         }
-        if let Some(pop_up) = pop_up.upgrade() {
-            pop_up.update(cx, |notification, cx| {
-                notification.dismiss(cx);
-            });
-        }
+        self.dismiss_terminal_notifications(terminal_id, cx);
     }
 
     #[cfg(feature = "audio")]
@@ -11415,7 +11379,10 @@ mod tests {
                 .expect("first terminal should remain in the panel");
             assert!(first_terminal.has_notification);
         });
-        assert!(!cx.shown_system_notifications().is_empty(), "terminal bell should notify when the sidebar thread list is hidden");
+        assert!(
+            !cx.shown_system_notifications().is_empty(),
+            "terminal bell should notify when the sidebar thread list is hidden"
+        );
     }
 
     #[gpui::test]
@@ -11441,7 +11408,10 @@ mod tests {
         });
         cx.run_until_parked();
 
-        assert!(!cx.shown_system_notifications().is_empty(), "inactive terminal bell should show a notification");
+        assert!(
+            !cx.shown_system_notifications().is_empty(),
+            "inactive terminal bell should show a notification"
+        );
 
         cx.update(|window, cx| {
             let multi_workspace = window
@@ -11497,7 +11467,10 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(terminal.has_notification);
         });
-        assert!(!cx.shown_system_notifications().is_empty(), "background terminal bell should show a notification");
+        assert!(
+            !cx.shown_system_notifications().is_empty(),
+            "background terminal bell should show a notification"
+        );
     }
 
     #[gpui::test]
@@ -11526,7 +11499,10 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(terminal.has_notification);
         });
-        assert!(!cx.shown_system_notifications().is_empty(), "background terminal bell should show a notification");
+        assert!(
+            !cx.shown_system_notifications().is_empty(),
+            "background terminal bell should show a notification"
+        );
 
         cx.update(|window, _cx| {
             window.activate_window();
@@ -11578,7 +11554,10 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(terminal.has_notification);
         });
-        assert!(!cx.shown_system_notifications().is_empty(), "hidden terminal bell should show a notification");
+        assert!(
+            !cx.shown_system_notifications().is_empty(),
+            "hidden terminal bell should show a notification"
+        );
 
         let workspace = cx.update(|window, cx| {
             window
@@ -11631,7 +11610,10 @@ mod tests {
         });
         cx.run_until_parked();
 
-        assert!(!cx.shown_system_notifications().is_empty(), "hidden terminal bell should show a notification");
+        assert!(
+            !cx.shown_system_notifications().is_empty(),
+            "hidden terminal bell should show a notification"
+        );
 
         drop(panel);
         cx.update(|_window, _cx| {});
@@ -11714,8 +11696,12 @@ mod tests {
         });
         cx.run_until_parked();
 
-                let notifications = cx.shown_system_notifications();
-        assert_eq!(notifications.len(), 1, "terminal bell should show a notification");
+        let notifications = cx.shown_system_notifications();
+        assert_eq!(
+            notifications.len(),
+            1,
+            "terminal bell should show a notification"
+        );
         cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
             tag: notifications[0].tag.clone(),
             action_id: None,
