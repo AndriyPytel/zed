@@ -4285,7 +4285,10 @@ pub(crate) mod tests {
     use editor::actions::Paste;
     use feature_flags::FeatureFlagAppExt as _;
     use fs::FakeFs;
-    use gpui::{ClipboardItem, EventEmitter, TestAppContext, VisualTestContext, point, size};
+    use gpui::{
+        ClipboardItem, EventEmitter, SystemNotificationResponse, TestAppContext, VisualTestContext,
+        point, size,
+    };
     use parking_lot::Mutex;
     use project::Project;
     use serde_json::json;
@@ -4299,6 +4302,7 @@ pub(crate) mod tests {
 
     use crate::agent_panel;
     use crate::completion_provider::AgentContextSource;
+    use crate::system_notifications;
     use crate::test_support::register_test_sidebar;
     use crate::thread_metadata_store::ThreadMetadataStore;
 
@@ -4981,9 +4985,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some())
+            !cx.shown_system_notifications().is_empty()
         );
     }
 
@@ -5044,10 +5046,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert_eq!(
-            cx.windows()
-                .iter()
-                .filter(|window| window.downcast::<AgentNotification>().is_some())
-                .count(),
+            cx.shown_system_notifications().len(),
             0,
             "No notification should fire when a queued message will be auto-sent on Stopped"
         );
@@ -6654,9 +6653,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some())
+            !cx.shown_system_notifications().is_empty()
         );
     }
 
@@ -6976,9 +6973,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("session-notices").is_none());
         assert!(
-            !cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some())
+            cx.shown_system_notifications().is_empty()
         );
         active_thread(&conversation_view, cx).read_with(cx, |view, cx| {
             assert_eq!(view.thread.read(cx).session_id(), &other_session_id);
@@ -8539,9 +8534,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some())
+            !cx.shown_system_notifications().is_empty()
         );
     }
 
@@ -8571,9 +8564,7 @@ pub(crate) mod tests {
 
         // Should show notification because window is active but panel is hidden
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            !cx.shown_system_notifications().is_empty(),
             "Expected notification when panel is hidden"
         );
     }
@@ -8600,9 +8591,7 @@ pub(crate) mod tests {
 
         // Should still show notification when window is inactive (existing behavior)
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            !cx.shown_system_notifications().is_empty(),
             "Expected notification when window is inactive"
         );
     }
@@ -8704,9 +8693,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            !cx.shown_system_notifications().is_empty(),
             "Expected notification when a different conversation is active in the visible panel"
         );
     }
@@ -8792,9 +8779,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert!(
-            !cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            cx.shown_system_notifications().is_empty(),
             "Expected no notification when the sidebar is open, even if focused on another thread"
         );
     }
@@ -8865,9 +8850,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            !cx.shown_system_notifications().is_empty(),
             "Expected notification when the sidebar is open but the thread list is hidden"
         );
     }
@@ -8934,10 +8917,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert_eq!(
-            cx.windows()
-                .iter()
-                .filter(|window| window.downcast::<AgentNotification>().is_some())
-                .count(),
+            cx.shown_system_notifications().len(),
             1,
             "Expected a notification while the thread is not visible"
         );
@@ -8951,10 +8931,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert_eq!(
-            cx.windows()
-                .iter()
-                .filter(|window| window.downcast::<AgentNotification>().is_some())
-                .count(),
+            cx.delivered_system_notifications().len(),
             0,
             "Notification should auto-dismiss when the sidebar opens and makes the thread visible"
         );
@@ -9086,19 +9063,16 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            !cx.shown_system_notifications().is_empty(),
             "Expected notification when workspace is in background within MultiWorkspace"
         );
 
         // Also verify: clicking "View Panel" should switch to workspace1.
-        cx.windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .unwrap()
-            .update(cx, |window, _, cx| window.accept(cx))
-            .unwrap();
+        let tag = cx.shown_system_notifications()[0].tag.clone();
+        cx.simulate_system_notification_response(SystemNotificationResponse {
+            tag,
+            action_id: None,
+        });
 
         cx.run_until_parked();
 
@@ -9125,6 +9099,153 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    async fn test_responding_to_each_notification_opens_that_thread(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+
+        // Enable multi-workspace feature flag and init globals needed by AgentPanel
+        let fs = FakeFs::new(cx.executor());
+
+        cx.update(|cx| {
+            agent::ThreadStore::init_global(cx);
+            language_model::LanguageModelRegistry::test(cx);
+            <dyn Fs>::set_global(fs.clone(), cx);
+        });
+
+        let project1 = Project::test(fs.clone(), [], cx).await;
+
+        // Create a MultiWorkspace window with one workspace
+        let multi_workspace_handle =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(project1.clone(), window, cx));
+
+        // Get workspace 1 (the initial workspace)
+        let workspace1 = multi_workspace_handle
+            .read_with(cx, |mw, _cx| mw.workspace().clone())
+            .unwrap();
+
+        let cx = &mut VisualTestContext::from_window(multi_workspace_handle.into(), cx);
+
+        let panel = workspace1.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| crate::AgentPanel::new(workspace, window, cx));
+            workspace.add_panel(panel.clone(), window, cx);
+
+            // Open the dock and activate the agent panel so it's visible
+            workspace.focus_panel::<crate::AgentPanel>(window, cx);
+            panel
+        });
+
+        cx.run_until_parked();
+
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_external_thread_with_server(
+                Rc::new(StubAgentServer::new(
+                    RestoredAvailableCommandsConnection::default(),
+                )),
+                window,
+                cx,
+            );
+        });
+
+        cx.run_until_parked();
+
+        cx.read(|cx| {
+            assert!(
+                crate::AgentPanel::is_visible(&workspace1, cx),
+                "AgentPanel should be visible in workspace1's dock"
+            );
+        });
+
+        // Set up thread view in workspace 1
+        let mut conversation_views = Vec::new();
+        for _ in 0..2 {
+            let connection_store = cx
+                .update(|_window, cx| cx.new(|cx| AgentConnectionStore::new(project1.clone(), cx)));
+            let thread_store = cx.update(|_window, cx| cx.new(|cx| ThreadStore::new(cx)));
+            let conversation_view = cx.update(|window, cx| {
+                cx.new(|cx| {
+                    ConversationView::new(
+                        Rc::new(StubAgentServer::new(
+                            RestoredAvailableCommandsConnection::default(),
+                        )),
+                        connection_store,
+                        Agent::Custom { id: "Test".into() },
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        workspace1.downgrade(),
+                        project1.clone(),
+                        Some(thread_store),
+                        AgentThreadSource::AgentPanel,
+                        window,
+                        cx,
+                    )
+                })
+            });
+            cx.run_until_parked();
+            let session_id = conversation_view
+                .read_with(cx, |view, cx| {
+                    view.root_thread_view()
+                        .map(|thread| thread.read(cx).thread.read(cx).session_id().clone())
+                })
+                .expect("Conversation view should have a root thread");
+            let thread_id = conversation_view.read_with(cx, |view, _cx| view.thread_id);
+            message_editor(&conversation_view, cx).update_in(cx, |editor, window, cx| {
+                editor.set_text("Hello", window, cx);
+            });
+            conversation_views.push((conversation_view, session_id, thread_id));
+        }
+
+        // Create a second workspace and switch to it.
+        // This makes workspace1 the "background" workspace.
+        let project2 = Project::test(fs, [], cx).await;
+        multi_workspace_handle
+            .update(cx, |mw, window, cx| {
+                mw.test_add_workspace(project2, window, cx);
+            })
+            .unwrap();
+
+        cx.run_until_parked();
+
+        // Verify workspace1 is no longer the active workspace
+        multi_workspace_handle
+            .read_with(cx, |mw, _cx| {
+                assert_ne!(mw.workspace(), &workspace1);
+            })
+            .unwrap();
+
+        for (conversation_view, _, _) in &conversation_views {
+            active_thread(conversation_view, cx)
+                .update_in(cx, |view, window, cx| view.send(window, cx));
+            cx.run_until_parked();
+        }
+
+        let tags = cx
+            .shown_system_notifications()
+            .into_iter()
+            .map(|notification| notification.tag)
+            .collect::<Vec<_>>();
+        assert_eq!(tags.len(), 2, "Expected one notification per thread");
+
+        for (_, session_id, thread_id) in conversation_views.iter().rev() {
+            cx.simulate_system_notification_response(SystemNotificationResponse {
+                tag: format!("agent-thread-{}", thread_id.to_key_string()).into(),
+                action_id: None,
+            });
+            cx.run_until_parked();
+
+            panel.read_with(cx, |panel, cx| {
+                let active_session_id = panel
+                    .active_agent_thread(cx)
+                    .map(|thread| thread.read(cx).session_id().clone());
+                assert_eq!(active_session_id.as_ref(), Some(session_id));
+            });
+        }
+    }
+
+    #[gpui::test]
     async fn test_notification_uses_renamed_title_when_agent_cannot_set_title(
         cx: &mut TestAppContext,
     ) {
@@ -9146,18 +9267,12 @@ pub(crate) mod tests {
             .update_in(cx, |view, window, cx| view.send(window, cx));
         cx.run_until_parked();
 
-        let first_notification = cx
-            .windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("Expected a notification for the first turn");
-        let first_notification_title = first_notification
-            .read_with(cx, |notification, _cx| notification.title().clone())
-            .unwrap();
-        assert_eq!(first_notification_title.as_ref(), "Agent Title");
-        first_notification
-            .update(cx, |notification, _window, cx| notification.dismiss(cx))
-            .unwrap();
+        let first_notifications = cx.shown_system_notifications();
+        assert_eq!(first_notifications.len(), 1);
+        assert_eq!(first_notifications[0].title.as_ref(), "Agent Title");
+        cx.update(|_window, cx| {
+            system_notifications::dismiss(&first_notifications[0].tag, cx)
+        });
         cx.run_until_parked();
 
         let title_editor = active_thread(&conversation_view, cx)
@@ -9200,14 +9315,11 @@ pub(crate) mod tests {
             .update_in(cx, |view, window, cx| view.send(window, cx));
         cx.run_until_parked();
 
-        let notification_title = cx
-            .windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("Expected a notification for the second turn")
-            .read_with(cx, |notification, _cx| notification.title().clone())
-            .unwrap();
-        assert_eq!(notification_title.as_ref(), "Renamed Title");
+        let notification = cx
+            .delivered_system_notifications()
+            .pop()
+            .expect("Expected a notification for the second turn");
+        assert_eq!(notification.title.as_ref(), "Renamed Title");
     }
 
     #[gpui::test]
@@ -9242,9 +9354,7 @@ pub(crate) mod tests {
 
         // Should NOT show notification because notify_when_agent_waiting is Never
         assert!(
-            !cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            cx.shown_system_notifications().is_empty(),
             "Expected no notification when notify_when_agent_waiting is Never"
         );
     }
@@ -9272,9 +9382,7 @@ pub(crate) mod tests {
 
         // Verify notification is shown
         assert!(
-            cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            !cx.shown_system_notifications().is_empty(),
             "Expected notification to be shown"
         );
 
@@ -9293,9 +9401,7 @@ pub(crate) mod tests {
 
         // The notification should be automatically closed via on_release
         assert!(
-            !cx.windows()
-                .iter()
-                .any(|window| window.downcast::<AgentNotification>().is_some()),
+            cx.delivered_system_notifications().is_empty(),
             "Notification should be closed when thread view is dropped"
         );
     }
@@ -10682,6 +10788,7 @@ pub(crate) mod tests {
             theme_settings::init(theme::LoadThemes::JustBase, cx);
             editor::init(cx);
             agent_panel::init(cx);
+            system_notifications::init(cx);
             release_channel::init(semver::Version::new(0, 0, 0), cx);
             prompt_store::init(cx)
         });

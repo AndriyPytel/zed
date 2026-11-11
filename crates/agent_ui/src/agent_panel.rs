@@ -11281,11 +11281,7 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(!terminal.has_notification);
         });
-        assert!(
-            cx.windows()
-                .iter()
-                .all(|window| window.downcast::<AgentNotification>().is_none())
-        );
+        assert!(cx.delivered_system_notifications().is_empty());
     }
 
     #[gpui::test]
@@ -11329,11 +11325,7 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(!terminal.has_notification);
         });
-        assert!(
-            cx.windows()
-                .iter()
-                .all(|window| window.downcast::<AgentNotification>().is_none())
-        );
+        assert!(cx.delivered_system_notifications().is_empty());
     }
 
     #[gpui::test]
@@ -11378,11 +11370,7 @@ mod tests {
                 .expect("first terminal should remain in the panel");
             assert!(first_terminal.has_notification);
         });
-        assert!(
-            cx.windows()
-                .iter()
-                .all(|window| window.downcast::<AgentNotification>().is_none())
-        );
+        assert!(cx.delivered_system_notifications().is_empty());
     }
 
     #[gpui::test]
@@ -11427,10 +11415,7 @@ mod tests {
                 .expect("first terminal should remain in the panel");
             assert!(first_terminal.has_notification);
         });
-        cx.windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("terminal bell should notify when the sidebar thread list is hidden");
+        assert!(!cx.shown_system_notifications().is_empty(), "terminal bell should notify when the sidebar thread list is hidden");
     }
 
     #[gpui::test]
@@ -11456,10 +11441,7 @@ mod tests {
         });
         cx.run_until_parked();
 
-        cx.windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("inactive terminal bell should show a notification");
+        assert!(!cx.shown_system_notifications().is_empty(), "inactive terminal bell should show a notification");
 
         cx.update(|window, cx| {
             let multi_workspace = window
@@ -11480,11 +11462,7 @@ mod tests {
                 .expect("first terminal should remain in the panel");
             assert!(first_terminal.has_notification);
         });
-        assert!(
-            cx.windows()
-                .iter()
-                .all(|window| window.downcast::<AgentNotification>().is_none())
-        );
+        assert!(cx.delivered_system_notifications().is_empty());
     }
 
     #[gpui::test]
@@ -11519,10 +11497,7 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(terminal.has_notification);
         });
-        cx.windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("background terminal bell should show a notification");
+        assert!(!cx.shown_system_notifications().is_empty(), "background terminal bell should show a notification");
     }
 
     #[gpui::test]
@@ -11551,10 +11526,7 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(terminal.has_notification);
         });
-        cx.windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("background terminal bell should show a notification");
+        assert!(!cx.shown_system_notifications().is_empty(), "background terminal bell should show a notification");
 
         cx.update(|window, _cx| {
             window.activate_window();
@@ -11569,11 +11541,7 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(!terminal.has_notification);
         });
-        assert!(
-            cx.windows()
-                .iter()
-                .all(|window| window.downcast::<AgentNotification>().is_none())
-        );
+        assert!(cx.delivered_system_notifications().is_empty());
     }
 
     #[gpui::test]
@@ -11610,10 +11578,7 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(terminal.has_notification);
         });
-        cx.windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("hidden terminal bell should show a notification");
+        assert!(!cx.shown_system_notifications().is_empty(), "hidden terminal bell should show a notification");
 
         let workspace = cx.update(|window, cx| {
             window
@@ -11638,11 +11603,7 @@ mod tests {
                 .expect("terminal should remain in the panel");
             assert!(!terminal.has_notification);
         });
-        assert!(
-            cx.windows()
-                .iter()
-                .all(|window| window.downcast::<AgentNotification>().is_none())
-        );
+        assert!(cx.delivered_system_notifications().is_empty());
     }
 
     #[gpui::test]
@@ -11670,10 +11631,7 @@ mod tests {
         });
         cx.run_until_parked();
 
-        cx.windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("hidden terminal bell should show a notification");
+        assert!(!cx.shown_system_notifications().is_empty(), "hidden terminal bell should show a notification");
 
         drop(panel);
         cx.update(|_window, _cx| {});
@@ -11683,11 +11641,7 @@ mod tests {
             !weak_panel.is_upgradable(),
             "agent panel should be released after dropping the last handle"
         );
-        assert!(
-            cx.windows()
-                .iter()
-                .all(|window| window.downcast::<AgentNotification>().is_none())
-        );
+        assert!(cx.delivered_system_notifications().is_empty());
     }
 
     #[gpui::test]
@@ -11760,19 +11714,13 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let notification = cx
-            .windows()
-            .iter()
-            .find_map(|window| window.downcast::<AgentNotification>())
-            .expect("terminal bell should show a notification");
-        notification
-            .update(cx, |notification, _window, cx| notification.accept(cx))
-            .unwrap();
-        assert!(
-            cx.windows()
-                .iter()
-                .all(|window| window.downcast::<AgentNotification>().is_none())
-        );
+                let notifications = cx.shown_system_notifications();
+        assert_eq!(notifications.len(), 1, "terminal bell should show a notification");
+        cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+            tag: notifications[0].tag.clone(),
+            action_id: None,
+        });
+        assert!(cx.delivered_system_notifications().is_empty());
         cx.run_until_parked();
 
         multi_workspace
