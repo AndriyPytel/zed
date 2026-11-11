@@ -27,6 +27,7 @@ mod model_selector;
 mod model_selector_popover;
 mod profile_selector;
 mod salesforce_record_link;
+pub(crate) mod system_notifications;
 mod terminal_codegen;
 mod terminal_inline_assistant;
 pub mod terminal_thread_metadata_store;
@@ -693,6 +694,7 @@ pub fn init(
 ) {
     agent::ThreadStore::init_global(cx);
     prompt_store::init(cx);
+    system_notifications::init(cx);
 
     cx.set_global(agent_skills::SkillsUpdatedHook(std::rc::Rc::new(|cx| {
         let workspaces: Vec<_> = workspace::AppState::global(cx)
@@ -1122,6 +1124,7 @@ mod tests {
                 position: settings::SidebarDockPosition::Left,
             },
             thinking_display: Default::default(),
+            ai_usage_command: None,
         };
 
         cx.update(|cx| {
