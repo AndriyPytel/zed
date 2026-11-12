@@ -1,3 +1,4 @@
+mod debug;
 mod panel;
 mod profile;
 mod run_config;
@@ -263,13 +264,15 @@ fn collect_test_classes(path: &Path, tests: &mut Vec<String>) {
     }
 }
 
-pub fn start(workspace: &mut Workspace, tests: Vec<String>, coverage: bool, profile: bool, window: &mut Window, cx: &mut Context<Workspace>) {
+pub fn start(workspace: &mut Workspace, tests: Vec<String>, coverage: bool, profile: bool, debug: bool, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some(panel) = workspace.panel::<TestsPanel>(cx) else {
         return;
     };
     workspace.focus_panel::<TestsPanel>(window, cx);
     panel.update(cx, |panel, cx| {
-        if profile {
+        if debug {
+            panel.start_debug(tests, window, cx)
+        } else if profile {
             panel.start_profile(tests, window, cx)
         } else {
             panel.start(tests, coverage, window, cx)
@@ -333,7 +336,7 @@ pub fn start_at_cursor(workspace: &mut Workspace, window: &mut Window, cx: &mut 
         test_at_cursor(&snapshot.text(), &stem, row)
     });
     match target {
-        Some(tests) => start(workspace, vec![tests], false, false, window, cx),
+        Some(tests) => start(workspace, vec![tests], false, false, false, window, cx),
         None => workspace.show_toast(
             Toast::new(NotificationId::unique::<TestsToast>(), "No Apex test under the cursor".to_string()),
             cx,

@@ -297,6 +297,7 @@ agent_ui = { path = "crates/agent_ui" }
 ai_onboarding = { path = "crates/ai_onboarding" }
 anthropic = { path = "crates/anthropic" }
 apex_assist = { path = "crates/apex_assist" }
+apex_replay = { path = "crates/apex_replay" }
 askpass = { path = "crates/askpass" }
 assets = { path = "crates/assets" }
 audio = { path = "crates/audio" }

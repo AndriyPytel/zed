@@ -1011,6 +1011,7 @@ pub mod salesforce {
         pub tests: Vec<String>,
         pub coverage: bool,
         pub profile: bool,
+        pub debug: bool,
     }
 
     /// Runs the Apex test classes in the given files and folders.

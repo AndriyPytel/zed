@@ -1,5 +1,7 @@
 //! Replays one Apex debug log as an ordered list of steps.
 
+pub mod server;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variable {
     pub name: String,

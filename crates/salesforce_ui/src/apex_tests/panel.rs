@@ -1,6 +1,7 @@
 use super::{
     Outcome, ParsedRun, Profile, StackFrame, TestResult, abort_queue_items, abort_running_classes, assign_logs, failed_selection, fetch_logs,
     build_profile, find_apex_file, resolve_org, selection_label, stack_frame, TraceFlag, start_trace, stop_trace, test_run_id_from_message,
+    debug::{self, debug_target},
     run_config,
     watch::Watcher,
     store::{self, HISTORY_LIMIT, SavedRun},
@@ -24,6 +25,7 @@ use language::Point;
 use project::Project;
 use std::ops::Range;
 use std::path::PathBuf;
+use task::SharedTaskContext;
 use ui::{Tooltip, prelude::*};
 use util::ResultExt;
 use util::command::{Stdio, new_command};
@@ -49,6 +51,7 @@ enum RunState {
 struct Run {
     config: SavedRun,
     profile: bool,
+    debug: bool,
     profile_summary: Option<Profile>,
     state: RunState,
     org: Option<String>,
@@ -65,7 +68,9 @@ struct Run {
 impl Run {
     fn title(&self) -> String {
         let label = if self.config.is_ad_hoc() { selection_label(&self.config.tests) } else { self.config.name.clone() };
-        if self.profile {
+        if self.debug {
+            format!("{label} (debug)")
+        } else if self.profile {
             format!("{label} (profile)")
         } else if self.config.coverage {
             format!("{label} (coverage)")
@@ -190,14 +195,18 @@ impl TestsPanel {
     }
 
     pub fn start_profile(&mut self, tests: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.launch(SavedRun::ad_hoc(tests, false), true, window, cx);
+        self.launch(SavedRun::ad_hoc(tests, false), true, false, window, cx);
+    }
+
+    pub fn start_debug(&mut self, tests: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.launch(SavedRun::ad_hoc(tests, false), false, true, window, cx);
     }
 
     pub fn start_run(&mut self, config: SavedRun, window: &mut Window, cx: &mut Context<Self>) {
-        self.launch(config, false, window, cx);
+        self.launch(config, false, false, window, cx);
     }
 
-    fn launch(&mut self, config: SavedRun, profile: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn launch(&mut self, config: SavedRun, profile: bool, debug: bool, window: &mut Window, cx: &mut Context<Self>) {
         if config.tests.is_empty() {
             self.toast("No Apex test classes in the selection".to_string(), cx);
             return;
@@ -207,6 +216,7 @@ impl TestsPanel {
         self.runs.push(Run {
             config: config.clone(),
             profile,
+            debug,
             profile_summary: None,
             state: RunState::Running,
             org: None,
@@ -253,12 +263,35 @@ impl TestsPanel {
                         this.select(selected, window, cx);
                     }
                 }
+                if debug && this.runs[index].state == RunState::Finished {
+                    this.open_debug_session(index, window, cx);
+                }
                 this.deploy_next(window, cx);
                 cx.notify();
             })
             .log_err();
         });
         self.runs[index].task = Some(task);
+    }
+
+    fn open_debug_session(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let run = &self.runs[index];
+        let target = match debug_target(&run.results, &run.logs) {
+            Ok(target) => target,
+            Err(message) => {
+                self.toast(message, cx);
+                return;
+            }
+        };
+        let log_file = std::env::temp_dir().join(format!("zed-apex-debug-{}-{index}.log", std::process::id()));
+        if let Err(error) = std::fs::write(&log_file, &target.log) {
+            self.toast(format!("Could not save the log for the debugger: {error}"), cx);
+            return;
+        }
+        let scenario = debug::scenario(&target.test, &log_file, debug::sources(&run.cwd, &target.log));
+        self.workspace
+            .update(cx, |workspace, cx| workspace.start_debug_session(scenario, SharedTaskContext::default(), None, None, window, cx))
+            .log_err();
     }
 
     async fn execute(
@@ -414,6 +447,7 @@ impl TestsPanel {
                         this.runs.push(Run {
                             config,
                             profile: false,
+                            debug: false,
                             profile_summary: None,
                             state: RunState::DeployFailed(message),
                             org: None,
@@ -440,8 +474,8 @@ impl TestsPanel {
         let Some(run) = self.current_run().filter(|run| run.state != RunState::Running) else {
             return;
         };
-        let (config, profile) = (run.config.clone(), run.profile);
-        self.launch(config, profile, window, cx);
+        let (config, profile, debug) = (run.config.clone(), run.profile, run.debug);
+        self.launch(config, profile, debug, window, cx);
     }
 
     pub fn rerun_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -482,8 +516,8 @@ impl TestsPanel {
             org: run.config.org.clone(),
             ..SavedRun::ad_hoc(failed_selection(&run.results), run.config.coverage)
         };
-        let profile = run.profile;
-        self.launch(config, profile, window, cx);
+        let (profile, debug) = (run.profile, run.debug);
+        self.launch(config, profile, debug, window, cx);
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {

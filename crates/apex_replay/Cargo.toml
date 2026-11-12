@@ -12,5 +12,9 @@ workspace = true
 path = "src/apex_replay.rs"
 doctest = false
 
+[[bin]]
+name = "apex_replay_dap"
+path = "src/apex_replay_dap.rs"
+
 [dependencies]
 serde_json.workspace = true

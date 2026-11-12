@@ -15869,6 +15869,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "apex_assist",
+ "apex_replay",
  "chrono",
  "collections",
  "editor",
@@ -15883,6 +15884,7 @@ dependencies = [
  "serde_json",
  "settings",
  "smol",
+ "task",
  "theme",
  "ui",
  "util",
