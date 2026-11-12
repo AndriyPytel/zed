@@ -4,7 +4,7 @@
 
 **Yes.** `lineBreakpointInfo` can be built without VS Code and without the Apex Language Server. A hand-built value and one generated from the debug log alone both made the adapter stop at a breakpoint.
 
-Not done: a replay of a real FSL_Playground log (see "Not proven").
+A real FSL_Playground log was also replayed to a breakpoint (see "Real log replay").
 
 ## What the adapter needs
 
@@ -43,11 +43,19 @@ Log: hand-written in the real log format (FINEST header, `CODE_UNIT_STARTED`, `M
 
 Real FSL_Playground facts checked (read-only): org has 0 `ApexClass` rows with no namespace and 0 debug logs. `sf apex run` returns a log at `APEX_CODE,DEBUG`, which the adapter rejects.
 
+## Real log replay (FSL_Playground, 2026-11-12)
+
+- Deployed `ZedDemoService` (with inner class `Helper`) and `ZedDemoLogTest`. TraceFlag with `APEX_CODE=FINEST`, `APEX_PROFILING=FINEST`, `DB=FINEST`, `SYSTEM=DEBUG`, `VISUALFORCE=FINER`.
+- `sf apex run test --tests ZedDemoLogTest.queriesAccounts`, then `sf apex get log`: 6 KB log; the test method calls `ZedDemoService.add`.
+- Adapter: `dist/apexReplayDebug.js` from the open-vsx `.vsix` of `salesforce.salesforcedx-vscode-apex-replay-debugger` 68.11.7. It is self-contained; `node apexReplayDebug.js` speaks DAP on stdio. No build needed.
+- `lineBreakpointInfo`: `typeref` `ZedDemoService`, `ZedDemoLogTest`, `ZedDemoService$Helper`; `lines[]` = all `STATEMENT_EXECUTE` lines of the log.
+- Result: `launch` ok. `setBreakpoints` `ZedDemoService.cls:3` verified. After `configurationDone`: `stopped` reason `breakpoint`. `stackTrace`: `ZedDemoService.add(Integer, Integer)` line 3 in `ZedDemoService.cls`, then `ZedDemoLogTest.queriesAccounts()` line 7. `variables` (Local): `a=2`, `b=3`.
+- The org prints test code units as `Class.method()` (with parentheses) and writes one log per test class run, not per method.
+
 ## Not proven
 
-- Replay of a real FSL_Playground log. It needs an Apex class deployed, a TraceFlag at `APEX_CODE=FINEST` + `VISUALFORCE=FINER`, and a run. All are org writes; not done without approval.
 - `lines[]` from tree-sitter (source b).
-- Inner classes, triggers and namespaces against a real log.
+- Breakpoints inside the inner class `Helper`, triggers and namespaces against a real log (the real log only exercised the outer class).
 
 ## How to start the adapter from Zed's DAP
 
