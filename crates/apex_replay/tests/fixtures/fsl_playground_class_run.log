@@ -1,0 +1,321 @@
+62.0 APEX_CODE,FINEST;APEX_PROFILING,FINEST;CALLOUT,NONE;DATA_ACCESS,NONE;DB,FINEST;NBA,NONE;SYSTEM,DEBUG;VALIDATION,NONE;VISUALFORCE,NONE;WAVE,NONE;WORKFLOW,NONE
+17:03:07.7 (7075931)|USER_INFO|[EXTERNAL]|005000000000001|dev@example.com|(GMT+02:00) Eastern European Standard Time (Europe/Kyiv)|GMT+02:00
+17:03:07.7 (7188643)|EXECUTION_STARTED
+17:03:07.7 (7228228)|CODE_UNIT_STARTED|[EXTERNAL]|01pWU00000TXEKX|ZedDemoLogTest.failsOnPurpose()
+17:03:07.7 (7536787)|HEAP_ALLOCATE|[95]|Bytes:3
+17:03:07.7 (7640363)|HEAP_ALLOCATE|[100]|Bytes:152
+17:03:07.7 (7658794)|HEAP_ALLOCATE|[417]|Bytes:408
+17:03:07.7 (7675993)|HEAP_ALLOCATE|[430]|Bytes:408
+17:03:07.7 (7709920)|HEAP_ALLOCATE|[317]|Bytes:6
+17:03:07.7 (7725880)|HEAP_ALLOCATE|[EXTERNAL]|Bytes:11
+17:03:07.7 (7764313)|METHOD_ENTRY|[2]|01pWU00000TXEKX|ZedDemoLogTest.ZedDemoLogTest()
+17:03:07.7 (7828391)|STATEMENT_EXECUTE|[2]
+17:03:07.7 (7838615)|STATEMENT_EXECUTE|[2]
+17:03:07.7 (7847928)|METHOD_EXIT|[2]|ZedDemoLogTest
+17:03:07.7 (7876532)|HEAP_ALLOCATE|[68]|Bytes:5
+17:03:07.7 (7944532)|HEAP_ALLOCATE|[74]|Bytes:5
+17:03:07.7 (7956782)|HEAP_ALLOCATE|[82]|Bytes:7
+17:03:07.7 (8009861)|STATEMENT_EXECUTE|[11]
+17:03:07.7 (8012436)|STATEMENT_EXECUTE|[12]
+17:03:07.7 (8100997)|HEAP_ALLOCATE|[12]|Bytes:6
+17:03:07.7 (8106783)|HEAP_ALLOCATE|[12]|Bytes:3
+17:03:07.7 (8128073)|METHOD_ENTRY|[1]|01pWU00000TXMFZ|ZedDemoService.ZedDemoService()
+17:03:07.7 (8133585)|STATEMENT_EXECUTE|[1]
+17:03:07.7 (8138144)|STATEMENT_EXECUTE|[1]
+17:03:07.7 (11971434)|SYSTEM_MODE_ENTER|false
+17:03:07.7 (12048638)|HEAP_ALLOCATE|[12]|Bytes:5
+17:03:07.7 (12074578)|STATEMENT_EXECUTE|[14]
+17:03:07.7 (12095618)|SYSTEM_MODE_EXIT|false
+17:03:07.7 (12131951)|METHOD_EXIT|[1]|ZedDemoService
+17:03:07.7 (12192350)|METHOD_ENTRY|[12]|01pWU00000TXMFZ|ZedDemoService.add(Integer, Integer)
+17:03:07.7 (12265732)|VARIABLE_SCOPE_BEGIN|[2]|a|Integer|false|false
+17:03:07.7 (12366955)|VARIABLE_ASSIGNMENT|[2]|a|2
+17:03:07.7 (12381573)|VARIABLE_SCOPE_BEGIN|[2]|b|Integer|false|false
+17:03:07.7 (12403295)|VARIABLE_ASSIGNMENT|[2]|b|3
+17:03:07.7 (12431926)|SYSTEM_MODE_ENTER|false
+17:03:07.7 (12439375)|HEAP_ALLOCATE|[3]|Bytes:5
+17:03:07.7 (12447066)|STATEMENT_EXECUTE|[2]
+17:03:07.7 (12448586)|STATEMENT_EXECUTE|[3]
+17:03:07.7 (12456873)|VARIABLE_SCOPE_BEGIN|[3]|total|Integer|false|false
+17:03:07.7 (12466938)|HEAP_ALLOCATE|[3]|Bytes:4
+17:03:07.7 (12487247)|VARIABLE_ASSIGNMENT|[3]|total|5
+17:03:07.7 (12490624)|STATEMENT_EXECUTE|[4]
+17:03:07.7 (12491872)|HEAP_ALLOCATE|[4]|Bytes:4
+17:03:07.7 (12498526)|SYSTEM_MODE_EXIT|false
+17:03:07.7 (12509444)|METHOD_EXIT|[12]|01pWU00000TXMFZ|ZedDemoService.add(Integer, Integer)
+17:03:07.7 (12518980)|HEAP_ALLOCATE|[12]|Bytes:16
+17:03:07.7 (12590477)|EXCEPTION_THROWN|[12]|System.AssertException: Assertion Failed: expected failure: Expected: 1, Actual: 5
+17:03:07.7 (12729233)|HEAP_ALLOCATE|[12]|Bytes:62
+17:03:07.7 (12793667)|FATAL_ERROR|System.AssertException: Assertion Failed: expected failure: Expected: 1, Actual: 5
+
+Class.ZedDemoLogTest.failsOnPurpose: line 12, column 1
+17:03:07.7 (12800563)|FATAL_ERROR|System.AssertException: Assertion Failed: expected failure: Expected: 1, Actual: 5
+
+Class.ZedDemoLogTest.failsOnPurpose: line 12, column 1
+17:03:07.12 (12817924)|REFERENCED_OBJECT_LIST|ApexTestQueueItem
+17:03:07.12 (12817924)|REFERENCED_OBJECT_LIST|AsyncApexJob
+
+17:03:07.12 (12817924)|CUMULATIVE_LIMIT_USAGE
+17:03:07.12 (12817924)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 0 out of 100
+  Number of query rows: 0 out of 50000
+  Number of SOSL queries: 0 out of 20
+  Number of DML statements: 0 out of 150
+  Number of Publish Immediate DML: 0 out of 150
+  Number of DML rows: 0 out of 10000
+  Maximum CPU time: 0 out of 10000
+  Maximum heap size: 0 out of 10000000
+  Number of callouts: 0 out of 100
+  Number of Email Invocations: 0 out of 10
+  Number of future calls: 0 out of 50
+  Number of queueable jobs added to the queue: 0 out of 50
+  Number of Mobile Apex push calls: 0 out of 10
+
+17:03:07.12 (12817924)|TOTAL_EMAIL_RECIPIENTS_QUEUED|0
+17:03:07.12 (12817924)|STATIC_VARIABLE_LIST|
+  int:BYTES:0
+  int:BYTES:0
+  byte[]:DigitOnes:0
+  byte[]:DigitTens:0
+  Boolean:FALSE:0
+  int:MAX_EXPONENT:0
+  double:MAX_VALUE:0
+  int:MAX_VALUE:0
+  int:MIN_EXPONENT:0
+  double:MIN_NORMAL:0
+  double:MIN_VALUE:0
+  int:MIN_VALUE:0
+  double:NEGATIVE_INFINITY:0
+  double:NaN:0
+  double:POSITIVE_INFINITY:0
+  int:PRECISION:0
+  int:SIZE:0
+  int:SIZE:0
+  Boolean:TRUE:0
+  String:__sfdcInnerTypes:0
+  String:_sfdcAdditionalCodeLocations:0
+  String:_sfdcSuppressedCodeLocations:0
+  char[]:digits:0
+  long:serialVersionUID:0
+  long:serialVersionUID:0
+  long:serialVersionUID:0
+
+17:03:07.12 (12817924)|CUMULATIVE_LIMIT_USAGE_END
+
+17:03:07.7 (21491544)|CODE_UNIT_FINISHED|ZedDemoLogTest.failsOnPurpose()
+17:03:07.7 (21515383)|EXECUTION_FINISHED
+17:03:07.59 (59443974)|USER_INFO|[EXTERNAL]|005000000000001|dev@example.com|(GMT+02:00) Eastern European Standard Time (Europe/Kyiv)|GMT+02:00
+17:03:07.59 (59461943)|EXECUTION_STARTED
+17:03:07.59 (59489935)|CODE_UNIT_STARTED|[EXTERNAL]|01pWU00000TXEKX|ZedDemoLogTest.innerHelperWorks()
+17:03:07.59 (59718537)|HEAP_ALLOCATE|[95]|Bytes:3
+17:03:07.59 (59807956)|HEAP_ALLOCATE|[100]|Bytes:152
+17:03:07.59 (59822528)|HEAP_ALLOCATE|[417]|Bytes:408
+17:03:07.59 (59910516)|HEAP_ALLOCATE|[430]|Bytes:408
+17:03:07.59 (59959193)|HEAP_ALLOCATE|[317]|Bytes:6
+17:03:07.59 (59972689)|HEAP_ALLOCATE|[EXTERNAL]|Bytes:11
+17:03:07.59 (60011573)|METHOD_ENTRY|[2]|01pWU00000TXEKX|ZedDemoLogTest.ZedDemoLogTest()
+17:03:07.59 (60021813)|STATEMENT_EXECUTE|[2]
+17:03:07.59 (60029223)|STATEMENT_EXECUTE|[2]
+17:03:07.59 (60034557)|METHOD_EXIT|[2]|ZedDemoLogTest
+17:03:07.59 (60055435)|HEAP_ALLOCATE|[68]|Bytes:5
+17:03:07.59 (60108221)|HEAP_ALLOCATE|[74]|Bytes:5
+17:03:07.59 (60116795)|HEAP_ALLOCATE|[82]|Bytes:7
+17:03:07.59 (60173041)|STATEMENT_EXECUTE|[16]
+17:03:07.59 (60180654)|STATEMENT_EXECUTE|[17]
+17:03:07.59 (60521792)|HEAP_ALLOCATE|[17]|Bytes:2
+17:03:07.59 (60667490)|HEAP_ALLOCATE|[17]|Bytes:4
+17:03:07.59 (60721369)|CONSTRUCTOR_ENTRY|[17]|01pWU00000TXMFZ|<init>()|ZedDemoService.Helper
+17:03:07.59 (60785359)|VARIABLE_SCOPE_BEGIN|[14]|this|ZedDemoService.Helper|true|false
+17:03:07.59 (60916752)|VARIABLE_ASSIGNMENT|[14]|this|{}|0xfaa4939
+17:03:07.59 (60925613)|HEAP_ALLOCATE|[EXTERNAL]|Bytes:6
+17:03:07.59 (60980489)|STATEMENT_EXECUTE|[14]
+17:03:07.59 (60991937)|CONSTRUCTOR_EXIT|[17]|01pWU00000TXMFZ|<init>()|ZedDemoService.Helper
+17:03:07.59 (61074780)|METHOD_ENTRY|[17]|01pWU00000TXMFZ|ZedDemoService.Helper.twice(Integer)
+17:03:07.59 (61084264)|VARIABLE_SCOPE_BEGIN|[15]|this|ZedDemoService.Helper|true|false
+17:03:07.59 (61109008)|VARIABLE_ASSIGNMENT|[15]|this|{}|0xfaa4939
+17:03:07.59 (61127936)|VARIABLE_SCOPE_BEGIN|[15]|n|Integer|false|false
+17:03:07.59 (61515112)|VARIABLE_ASSIGNMENT|[15]|n|2
+17:03:07.59 (61548316)|STATEMENT_EXECUTE|[15]
+17:03:07.59 (61549884)|STATEMENT_EXECUTE|[16]
+17:03:07.59 (61571336)|METHOD_EXIT|[17]|01pWU00000TXMFZ|ZedDemoService.Helper.twice(Integer)
+17:03:07.61 (61645038)|REFERENCED_OBJECT_LIST|ApexTestQueueItem
+17:03:07.61 (61645038)|REFERENCED_OBJECT_LIST|AsyncApexJob
+
+17:03:07.61 (61645038)|CUMULATIVE_LIMIT_USAGE
+17:03:07.61 (61645038)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 0 out of 100
+  Number of query rows: 0 out of 50000
+  Number of SOSL queries: 0 out of 20
+  Number of DML statements: 0 out of 150
+  Number of Publish Immediate DML: 0 out of 150
+  Number of DML rows: 0 out of 10000
+  Maximum CPU time: 0 out of 10000
+  Maximum heap size: 0 out of 10000000
+  Number of callouts: 0 out of 100
+  Number of Email Invocations: 0 out of 10
+  Number of future calls: 0 out of 50
+  Number of queueable jobs added to the queue: 0 out of 50
+  Number of Mobile Apex push calls: 0 out of 10
+
+17:03:07.61 (61645038)|TOTAL_EMAIL_RECIPIENTS_QUEUED|0
+17:03:07.61 (61645038)|STATIC_VARIABLE_LIST|
+  int:BYTES:0
+  int:BYTES:0
+  byte[]:DigitOnes:0
+  byte[]:DigitTens:0
+  Boolean:FALSE:0
+  int:MAX_EXPONENT:0
+  double:MAX_VALUE:0
+  int:MAX_VALUE:0
+  int:MIN_EXPONENT:0
+  double:MIN_NORMAL:0
+  double:MIN_VALUE:0
+  int:MIN_VALUE:0
+  double:NEGATIVE_INFINITY:0
+  double:NaN:0
+  double:POSITIVE_INFINITY:0
+  int:PRECISION:0
+  int:SIZE:0
+  int:SIZE:0
+  Boolean:TRUE:0
+  String:_sfdcAdditionalCodeLocations:0
+  String:_sfdcAdditionalCodeLocations:0
+  String:_sfdcSuppressedCodeLocations:0
+  char[]:digits:0
+  long:serialVersionUID:0
+  long:serialVersionUID:0
+  long:serialVersionUID:0
+
+17:03:07.61 (61645038)|CUMULATIVE_LIMIT_USAGE_END
+
+17:03:07.59 (61862727)|CODE_UNIT_FINISHED|ZedDemoLogTest.innerHelperWorks()
+17:03:07.59 (61874708)|EXECUTION_FINISHED
+17:03:07.98 (98810252)|USER_INFO|[EXTERNAL]|005000000000001|dev@example.com|(GMT+02:00) Eastern European Standard Time (Europe/Kyiv)|GMT+02:00
+17:03:07.98 (98827906)|EXECUTION_STARTED
+17:03:07.98 (98856466)|CODE_UNIT_STARTED|[EXTERNAL]|01pWU00000TXEKX|ZedDemoLogTest.queriesAccounts()
+17:03:07.98 (98997856)|HEAP_ALLOCATE|[95]|Bytes:3
+17:03:07.98 (99030293)|HEAP_ALLOCATE|[100]|Bytes:152
+17:03:07.98 (99043420)|HEAP_ALLOCATE|[417]|Bytes:408
+17:03:07.98 (99055545)|HEAP_ALLOCATE|[430]|Bytes:408
+17:03:07.98 (99076944)|HEAP_ALLOCATE|[317]|Bytes:6
+17:03:07.98 (99087889)|HEAP_ALLOCATE|[EXTERNAL]|Bytes:11
+17:03:07.98 (99106294)|METHOD_ENTRY|[2]|01pWU00000TXEKX|ZedDemoLogTest.ZedDemoLogTest()
+17:03:07.98 (99113354)|STATEMENT_EXECUTE|[2]
+17:03:07.98 (99119267)|STATEMENT_EXECUTE|[2]
+17:03:07.98 (99124240)|METHOD_EXIT|[2]|ZedDemoLogTest
+17:03:07.98 (99141343)|HEAP_ALLOCATE|[68]|Bytes:5
+17:03:07.98 (99206327)|HEAP_ALLOCATE|[74]|Bytes:5
+17:03:07.98 (99213189)|HEAP_ALLOCATE|[82]|Bytes:7
+17:03:07.98 (99245745)|STATEMENT_EXECUTE|[4]
+17:03:07.98 (99247097)|STATEMENT_EXECUTE|[5]
+17:03:07.98 (99249219)|HEAP_ALLOCATE|[5]|Bytes:30
+17:03:07.98 (99263884)|HEAP_ALLOCATE|[5]|Bytes:4
+17:03:07.98 (101277543)|SOQL_EXECUTE_BEGIN|[5]|Aggregations:0|SELECT Id FROM Account LIMIT 5
+17:03:07.98 (101304958)|LIMIT_USAGE|[5]|SOQL|1|100
+17:03:07.98 (101317622)|LIMIT_USAGE|[5]|AGGS|0|300
+17:03:07.98 (131034105)|SOQL_EXECUTE_EXPLAIN|[5]|No explain plan is available
+17:03:07.98 (131075796)|SOQL_EXECUTE_END|[5]|Rows:0
+17:03:07.98 (131105277)|LIMIT_USAGE|[5]|SOQL_ROWS|0|50000
+17:03:07.98 (131133896)|HEAP_ALLOCATE|[5]|Bytes:4
+17:03:07.98 (131155629)|HEAP_ALLOCATE|[5]|Bytes:0
+17:03:07.98 (131306230)|HEAP_ALLOCATE|[5]|Bytes:4
+17:03:07.98 (131344847)|VARIABLE_SCOPE_BEGIN|[5]|accounts|List<Account>|true|false
+17:03:07.98 (131559842)|VARIABLE_ASSIGNMENT|[5]|accounts|[]|0x3bb7b2fd
+17:03:07.98 (131568441)|STATEMENT_EXECUTE|[6]
+17:03:07.98 (131574131)|HEAP_ALLOCATE|[6]|Bytes:10
+17:03:07.98 (131766076)|HEAP_ALLOCATE|[6]|Bytes:1
+17:03:07.98 (131782070)|HEAP_ALLOCATE|[6]|Bytes:11
+17:03:07.98 (131808835)|USER_DEBUG|[6]|DEBUG|accounts: 0
+17:03:07.98 (131818428)|STATEMENT_EXECUTE|[7]
+17:03:07.98 (131841276)|HEAP_ALLOCATE|[7]|Bytes:6
+17:03:07.98 (131845340)|HEAP_ALLOCATE|[7]|Bytes:3
+17:03:07.98 (131863230)|METHOD_ENTRY|[1]|01pWU00000TXMFZ|ZedDemoService.ZedDemoService()
+17:03:07.98 (131868635)|STATEMENT_EXECUTE|[1]
+17:03:07.98 (131873598)|STATEMENT_EXECUTE|[1]
+17:03:07.98 (135401881)|SYSTEM_MODE_ENTER|false
+17:03:07.98 (135446288)|HEAP_ALLOCATE|[7]|Bytes:5
+17:03:07.98 (135462164)|STATEMENT_EXECUTE|[14]
+17:03:07.98 (135475196)|SYSTEM_MODE_EXIT|false
+17:03:07.98 (135500519)|METHOD_EXIT|[1]|ZedDemoService
+17:03:07.98 (135523657)|METHOD_ENTRY|[7]|01pWU00000TXMFZ|ZedDemoService.add(Integer, Integer)
+17:03:07.98 (135563811)|VARIABLE_SCOPE_BEGIN|[2]|a|Integer|false|false
+17:03:07.98 (135649890)|VARIABLE_ASSIGNMENT|[2]|a|2
+17:03:07.98 (135656209)|VARIABLE_SCOPE_BEGIN|[2]|b|Integer|false|false
+17:03:07.98 (135684141)|VARIABLE_ASSIGNMENT|[2]|b|3
+17:03:07.98 (135767570)|SYSTEM_MODE_ENTER|false
+17:03:07.98 (135801572)|HEAP_ALLOCATE|[3]|Bytes:5
+17:03:07.98 (135807541)|STATEMENT_EXECUTE|[2]
+17:03:07.98 (135808823)|STATEMENT_EXECUTE|[3]
+17:03:07.98 (135817421)|VARIABLE_SCOPE_BEGIN|[3]|total|Integer|false|false
+17:03:07.98 (135824329)|HEAP_ALLOCATE|[3]|Bytes:4
+17:03:07.98 (135832287)|VARIABLE_ASSIGNMENT|[3]|total|5
+17:03:07.98 (135835517)|STATEMENT_EXECUTE|[4]
+17:03:07.98 (135836660)|HEAP_ALLOCATE|[4]|Bytes:4
+17:03:07.98 (135842835)|SYSTEM_MODE_EXIT|false
+17:03:07.98 (135868374)|METHOD_EXIT|[7]|01pWU00000TXMFZ|ZedDemoService.add(Integer, Integer)
+17:03:07.135 (135919013)|REFERENCED_OBJECT_LIST|ApexTestQueueItem
+17:03:07.135 (135919013)|REFERENCED_OBJECT_LIST|AsyncApexJob
+
+17:03:07.135 (135919013)|CUMULATIVE_LIMIT_USAGE
+17:03:07.135 (135919013)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 1 out of 100
+  Number of query rows: 0 out of 50000
+  Number of SOSL queries: 0 out of 20
+  Number of DML statements: 0 out of 150
+  Number of Publish Immediate DML: 0 out of 150
+  Number of DML rows: 0 out of 10000
+  Maximum CPU time: 0 out of 10000
+  Maximum heap size: 0 out of 10000000
+  Number of callouts: 0 out of 100
+  Number of Email Invocations: 0 out of 10
+  Number of future calls: 0 out of 50
+  Number of queueable jobs added to the queue: 0 out of 50
+  Number of Mobile Apex push calls: 0 out of 10
+
+17:03:07.135 (135919013)|TOTAL_EMAIL_RECIPIENTS_QUEUED|0
+17:03:07.135 (135919013)|STATIC_VARIABLE_LIST|
+  int:BYTES:0
+  int:BYTES:0
+  byte[]:DigitOnes:0
+  byte[]:DigitTens:0
+  Boolean:FALSE:0
+  int:MAX_EXPONENT:0
+  double:MAX_VALUE:0
+  int:MAX_VALUE:0
+  int:MIN_EXPONENT:0
+  double:MIN_NORMAL:0
+  double:MIN_VALUE:0
+  int:MIN_VALUE:0
+  double:NEGATIVE_INFINITY:0
+  double:NaN:0
+  double:POSITIVE_INFINITY:0
+  int:PRECISION:0
+  int:SIZE:0
+  int:SIZE:0
+  Boolean:TRUE:0
+  String:__sfdcInnerTypes:0
+  String:_sfdcAdditionalCodeLocations:0
+  String:_sfdcSuppressedCodeLocations:0
+  char[]:digits:0
+  long:serialVersionUID:0
+  long:serialVersionUID:0
+  long:serialVersionUID:0
+
+17:03:07.135 (135919013)|CUMULATIVE_LIMIT_USAGE_END
+
+17:03:07.98 (136232262)|CODE_UNIT_FINISHED|ZedDemoLogTest.queriesAccounts()
+17:03:07.98 (136243153)|EXECUTION_FINISHED
+17:03:07.333 (333558826)|CUMULATIVE_PROFILING_BEGIN
+17:03:07.333 (333558826)|CUMULATIVE_PROFILING|SOQL operations|
+Class.ZedDemoLogTest.queriesAccounts: line 5, column 1: [SELECT Id FROM Account LIMIT 5]: executed 1 time in 32 ms
+
+17:03:07.333 (333558826)|CUMULATIVE_PROFILING|No profiling information for SOSL operations
+17:03:07.333 (333558826)|CUMULATIVE_PROFILING|No profiling information for DML operations
+17:03:07.333 (333558826)|CUMULATIVE_PROFILING|method invocations|
+External entry point: static testMethod void queriesAccounts(): executed 1 time in 37 ms
+Class.ZedDemoLogTest.queriesAccounts: line 7, column 1: public static Integer add(Integer, Integer): executed 2 times in 1 ms
+Class.ZedDemoLogTest.failsOnPurpose: line 12, column 1: public static Integer add(Integer, Integer): executed 2 times in 1 ms
+Class.ZedDemoLogTest.innerHelperWorks: line 17, column 1: global ZedDemoService.Helper(): executed 3 times in 0 ms
+Class.ZedDemoLogTest.queriesAccounts: line 6, column 1: global public Integer size(): executed 3 times in 0 ms
+
+17:03:07.333 (333558826)|CUMULATIVE_PROFILING_END

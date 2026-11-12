@@ -14,6 +14,7 @@ members = [
     "crates/ai_onboarding",
     "crates/anthropic",
     "crates/apex_assist",
+    "crates/apex_replay",
     "crates/askpass",
     "crates/assets",
     "crates/audio",
