@@ -1,8 +1,10 @@
 mod panel;
+mod profile;
 
 pub use panel::TestsPanel;
+pub use profile::{Profile, ProfiledMethod, ProfiledQuery, build_profile};
 
-use crate::levels::preset_levels;
+use crate::levels::{preset_levels, profile_levels};
 use crate::logging::{create_record, delete_record, level_record_values, query, records, text, update_record};
 use crate::sf::run_sf;
 use anyhow::{Result, anyhow};
@@ -16,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 pub const WAIT_MINUTES: u32 = 30;
 const TRACE_LEVEL: &str = "Zed_Tests";
+const PROFILE_LEVEL: &str = "Zed_Profile";
 const UNFINISHED: &str = "('Queued', 'Preparing', 'Processing', 'Holding')";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,12 +236,12 @@ fn collect_test_classes(path: &Path, tests: &mut Vec<String>) {
     }
 }
 
-pub fn start(workspace: &mut Workspace, tests: Vec<String>, coverage: bool, window: &mut Window, cx: &mut Context<Workspace>) {
+pub fn start(workspace: &mut Workspace, tests: Vec<String>, coverage: bool, profile: bool, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some(panel) = workspace.panel::<TestsPanel>(cx) else {
         return;
     };
     workspace.focus_panel::<TestsPanel>(window, cx);
-    panel.update(cx, |panel, cx| panel.start(tests, coverage, window, cx));
+    panel.update(cx, |panel, cx| panel.start(tests, coverage, profile, window, cx));
 }
 
 /// Runs the test method or class under the cursor of the active Apex file.
@@ -255,7 +258,7 @@ pub fn start_at_cursor(workspace: &mut Workspace, window: &mut Window, cx: &mut 
         test_at_cursor(&snapshot.text(), &stem, row)
     });
     match target {
-        Some(tests) => start(workspace, vec![tests], false, window, cx),
+        Some(tests) => start(workspace, vec![tests], false, false, window, cx),
         None => workspace.show_toast(
             Toast::new(NotificationId::unique::<TestsToast>(), "No Apex test under the cursor".to_string()),
             cx,
@@ -313,7 +316,8 @@ pub async fn abort_queue_items(test_run_id: &str, username: &str, cwd: &Path) ->
 }
 
 /// Creates a DEVELOPER_LOG trace flag for the run's user, or returns `None` when the user already has one, which is left alone.
-pub async fn start_trace(username: &str, cwd: &Path) -> Result<Option<String>> {
+pub async fn start_trace(profiling: bool, username: &str, cwd: &Path) -> Result<Option<String>> {
+    let (level_name, level_set) = if profiling { (PROFILE_LEVEL, profile_levels()) } else { (TRACE_LEVEL, preset_levels("Debug only")) };
     let users = query(&format!("SELECT Id FROM User WHERE Username = '{username}'"), false, username, cwd).await?;
     let user_id = records(&users).first().map(|user| text(&user["Id"])).ok_or_else(|| anyhow!("Cannot find the user {username}"))?;
     let existing = query(
@@ -326,11 +330,11 @@ pub async fn start_trace(username: &str, cwd: &Path) -> Result<Option<String>> {
     if !records(&existing).is_empty() {
         return Ok(None);
     }
-    let levels = query(&format!("SELECT Id FROM DebugLevel WHERE DeveloperName = '{TRACE_LEVEL}'"), true, username, cwd).await?;
+    let levels = query(&format!("SELECT Id FROM DebugLevel WHERE DeveloperName = '{level_name}'"), true, username, cwd).await?;
     let level_id = match records(&levels).first() {
         Some(level) => text(&level["Id"]),
         None => {
-            create_record("DebugLevel", &level_record_values(TRACE_LEVEL, &preset_levels("Debug only")), username, cwd).await?
+            create_record("DebugLevel", &level_record_values(level_name, &level_set), username, cwd).await?
         }
     };
     let expiration = crate::logging::format_time(Utc::now() + Duration::hours(1));

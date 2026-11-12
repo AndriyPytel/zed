@@ -34,6 +34,17 @@ pub fn preset_levels(preset: &str) -> Levels {
     }
 }
 
+/// Everything the profile summary reads: code units, SOQL and the profiling events.
+pub fn profile_levels() -> Levels {
+    let mut levels = [level_index("NONE"); CATEGORIES.len()];
+    for (label, level) in [("Apex Code", "FINEST"), ("Apex Profiling", "FINEST"), ("Database", "FINEST"), ("System", "DEBUG")] {
+        if let Some(index) = CATEGORIES.iter().position(|(candidate, _)| *candidate == label) {
+            levels[index] = level_index(level);
+        }
+    }
+    levels
+}
+
 pub fn preset_for(levels: &Levels) -> &'static str {
     PRESETS
         .iter()
@@ -207,5 +218,14 @@ mod tests {
         let mut levels = preset_levels("Default");
         levels[0] = 1;
         assert_eq!(preset_for(&levels), "Custom");
+    }
+
+    #[test]
+    fn profile_levels_trace_profiling_and_database_at_finest() {
+        let levels = profile_levels();
+        let level_of = |label: &str| LEVELS[levels[CATEGORIES.iter().position(|(candidate, _)| *candidate == label).unwrap()]];
+        assert_eq!(level_of("Apex Profiling"), "FINEST");
+        assert_eq!(level_of("Database"), "FINEST");
+        assert_eq!(level_of("Callout"), "NONE");
     }
 }

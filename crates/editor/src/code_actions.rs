@@ -281,11 +281,16 @@ impl Editor {
                     .await
                 }))
             }
-            CodeActionsItem::SalesforceTests { tests, coverage } => {
+            CodeActionsItem::SalesforceTests {
+                tests,
+                coverage,
+                profile,
+            } => {
                 window.dispatch_action(
                     Box::new(zed_actions::salesforce::RunTests {
                         tests: vec![tests],
                         coverage,
+                        profile,
                     }),
                     cx,
                 );

@@ -1881,7 +1881,7 @@ impl CodeActionContents {
     fn len(&self) -> usize {
         let tasks_len = self.tasks.as_ref().map_or(0, |tasks| tasks.templates.len());
         let code_actions_len = self.actions.as_ref().map_or(0, |actions| actions.len());
-        let salesforce_len = if self.salesforce_tests.is_some() { 2 } else { 0 };
+        let salesforce_len = if self.salesforce_tests.is_some() { 3 } else { 0 };
         tasks_len + code_actions_len + self.debug_scenarios.len() + salesforce_len
     }
 
@@ -1915,9 +1915,12 @@ impl CodeActionContents {
 
     fn salesforce_items(&self) -> impl Iterator<Item = CodeActionsItem> + '_ {
         self.salesforce_tests.iter().flat_map(|tests| {
-            [false, true].map(|coverage| CodeActionsItem::SalesforceTests {
-                tests: tests.clone(),
-                coverage,
+            [(false, false), (true, false), (false, true)].map(|(coverage, profile)| {
+                CodeActionsItem::SalesforceTests {
+                    tests: tests.clone(),
+                    coverage,
+                    profile,
+                }
             })
         })
     }
@@ -1959,6 +1962,7 @@ pub enum CodeActionsItem {
     SalesforceTests {
         tests: String,
         coverage: bool,
+        profile: bool,
     },
 }
 
@@ -1968,7 +1972,9 @@ impl CodeActionsItem {
             Self::CodeAction { action, .. } => action.lsp_action.title().to_owned(),
             Self::Task(_, task) => task.resolved_label.clone(),
             Self::DebugScenario(scenario) => scenario.label.to_string(),
-            Self::SalesforceTests { coverage, .. } => salesforce_tests_label(*coverage).to_string(),
+            Self::SalesforceTests {
+                coverage, profile, ..
+            } => salesforce_tests_label(*coverage, *profile).to_string(),
         }
     }
 
@@ -1977,13 +1983,19 @@ impl CodeActionsItem {
             Self::CodeAction { action, .. } => action.lsp_action.title().replace("\n", ""),
             Self::Task(_, task) => task.resolved_label.replace("\n", ""),
             Self::DebugScenario(scenario) => format!("debug: {}", scenario.label),
-            Self::SalesforceTests { coverage, .. } => salesforce_tests_label(*coverage).to_string(),
+            Self::SalesforceTests {
+                coverage, profile, ..
+            } => salesforce_tests_label(*coverage, *profile).to_string(),
         }
     }
 }
 
-fn salesforce_tests_label(coverage: bool) -> &'static str {
-    if coverage { "Run with Coverage" } else { "Run" }
+fn salesforce_tests_label(coverage: bool, profile: bool) -> &'static str {
+    match (coverage, profile) {
+        (_, true) => "Profile",
+        (true, false) => "Run with Coverage",
+        (false, false) => "Run",
+    }
 }
 
 pub struct CodeActionsMenu {
@@ -2139,9 +2151,9 @@ impl CodeActionsMenu {
                     CodeActionsItem::DebugScenario(scenario) => {
                         format!("debug: {}", scenario.label).chars().count()
                     }
-                    CodeActionsItem::SalesforceTests { coverage, .. } => {
-                        salesforce_tests_label(*coverage).len()
-                    }
+                    CodeActionsItem::SalesforceTests {
+                        coverage, profile, ..
+                    } => salesforce_tests_label(*coverage, *profile).len(),
                 })
                 .map(|(ix, _)| ix),
         )

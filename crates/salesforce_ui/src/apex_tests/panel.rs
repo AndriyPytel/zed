@@ -1,6 +1,6 @@
 use super::{
-    Outcome, ParsedRun, StackFrame, TestResult, abort_queue_items, assign_logs, failed_selection, fetch_logs,
-    find_apex_file, run_args, selection_label, stack_frame, start_trace, stop_trace, test_run_id_from_message,
+    Outcome, ParsedRun, Profile, StackFrame, TestResult, abort_queue_items, assign_logs, failed_selection, fetch_logs,
+    build_profile, find_apex_file, run_args, selection_label, stack_frame, start_trace, stop_trace, test_run_id_from_message,
 };
 use crate::ToggleTests;
 use crate::log_analyzer::parse_log_body;
@@ -30,6 +30,8 @@ use workspace::{
 
 struct TestsToast;
 
+const PROFILE_ROWS: usize = 5;
+
 #[derive(Clone, Debug, PartialEq)]
 enum RunState {
     Running,
@@ -41,6 +43,8 @@ enum RunState {
 struct Run {
     tests: Vec<String>,
     coverage: bool,
+    profile: bool,
+    profile_summary: Option<Profile>,
     state: RunState,
     org: Option<String>,
     username: Option<String>,
@@ -56,7 +60,11 @@ struct Run {
 impl Run {
     fn title(&self) -> String {
         let label = selection_label(&self.tests);
-        if self.coverage { format!("{label} (coverage)") } else { label }
+        match (self.coverage, self.profile) {
+            (_, true) => format!("{label} (profile)"),
+            (true, false) => format!("{label} (coverage)"),
+            (false, false) => label,
+        }
     }
 
     fn summary(&self) -> String {
@@ -153,7 +161,7 @@ impl TestsPanel {
             .log_err();
     }
 
-    pub fn start(&mut self, tests: Vec<String>, coverage: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start(&mut self, tests: Vec<String>, coverage: bool, profile: bool, window: &mut Window, cx: &mut Context<Self>) {
         if tests.is_empty() {
             self.toast("No Apex test classes in the selection".to_string(), cx);
             return;
@@ -163,6 +171,8 @@ impl TestsPanel {
         self.runs.push(Run {
             tests: tests.clone(),
             coverage,
+            profile,
+            profile_summary: None,
             state: RunState::Running,
             org: None,
             username: None,
@@ -176,7 +186,7 @@ impl TestsPanel {
         });
         self.select(Selected::Run(index), window, cx);
         let task = cx.spawn_in(window, async move |this, cx| {
-            let outcome = Self::execute(&this, index, &tests, coverage, &cwd, cx).await;
+            let outcome = Self::execute(&this, index, &tests, coverage, profile, &cwd, cx).await;
             this.update_in(cx, |this, window, cx| {
                 let run = &mut this.runs[index];
                 run.pid = None;
@@ -184,6 +194,10 @@ impl TestsPanel {
                     Ok(parsed) => {
                         run.test_run_id = parsed.test_run_id;
                         run.results = parsed.results;
+                        if profile {
+                            let logs: Vec<(String, String)> = run.logs.iter().map(|(id, body)| (id.clone(), body.clone())).collect();
+                            run.profile_summary = Some(build_profile(&run.results, &logs));
+                        }
                         RunState::Finished
                     }
                     Err(_) if run.stop_requested => RunState::Stopped,
@@ -210,6 +224,7 @@ impl TestsPanel {
         index: usize,
         tests: &[String],
         coverage: bool,
+        profile: bool,
         cwd: &PathBuf,
         cx: &mut AsyncWindowContext,
     ) -> Result<ParsedRun, String> {
@@ -231,7 +246,7 @@ impl TestsPanel {
         let since: DateTime<Utc> = Utc::now() - Duration::minutes(1);
         let flag = {
             let (cwd, username) = (cwd.clone(), org.username.clone());
-            cx.background_spawn(async move { start_trace(&username, &cwd).await }).await.log_err().flatten()
+            cx.background_spawn(async move { start_trace(profile, &username, &cwd).await }).await.log_err().flatten()
         };
         let result = Self::run_cli(this, index, tests, coverage, &org.username, cwd, cx).await;
         let mut parsed = match result {
@@ -295,16 +310,16 @@ impl TestsPanel {
         let Some(run) = self.current_run().filter(|run| run.state != RunState::Running) else {
             return;
         };
-        let (tests, coverage) = (run.tests.clone(), run.coverage);
-        self.start(tests, coverage, window, cx);
+        let (tests, coverage, profile) = (run.tests.clone(), run.coverage, run.profile);
+        self.start(tests, coverage, profile, window, cx);
     }
 
     pub fn rerun_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(run) = self.current_run().filter(|run| run.state != RunState::Running) else {
             return;
         };
-        let (tests, coverage) = (failed_selection(&run.results), run.coverage);
-        self.start(tests, coverage, window, cx);
+        let (tests, coverage, profile) = (failed_selection(&run.results), run.coverage, run.profile);
+        self.start(tests, coverage, profile, window, cx);
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -430,6 +445,57 @@ impl TestsPanel {
             })
             .log_err();
         }));
+    }
+
+    fn open_profile_entry(&mut self, index: usize, headline: String, log_id: String, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(body) = self.runs[index].logs.get(&log_id).cloned() else {
+            self.log.update(cx, |log, cx| log.set_message("The log is not loaded", window, cx));
+            return;
+        };
+        self.log.update(cx, |log, cx| {
+            log.set_log(&headline, &body, window, cx);
+            if let Some(line) = line {
+                log.reveal_line(line, window, cx);
+            }
+        });
+    }
+
+    fn profile_details(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let index = self.selected.as_ref()?.run();
+        let profile = self.runs[index].profile_summary.as_ref().filter(|_| !matches!(self.selected, Some(Selected::Method(..))))?;
+        let entry = |id: (&'static str, usize), time: u64, text: String, log_id: Option<String>, line: Option<usize>, cx: &mut Context<Self>| {
+            let headline = text.clone();
+            Button::new(id, format!("{time} ms  {text}"))
+                .label_size(LabelSize::Small)
+                .style(ButtonStyle::Subtle)
+                .tooltip(Tooltip::text("Open in the log"))
+                .disabled(log_id.is_none())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(log_id) = log_id.clone() {
+                        this.open_profile_entry(index, headline.clone(), log_id, line, window, cx);
+                    }
+                }))
+        };
+        let methods = profile.methods.iter().take(PROFILE_ROWS).enumerate().map(|(position, method)| {
+            entry(("sf-profile-method", position), method.run_time_ms, method.name.clone(), method.log_id.clone(), method.line, cx)
+        }).collect::<Vec<_>>();
+        let queries = profile.queries.iter().take(PROFILE_ROWS).enumerate().map(|(position, query)| {
+            let text = format!("{}  ({})", query.query, query.method);
+            entry(("sf-profile-query", position), query.duration_ms, text, Some(query.log_id.clone()), Some(query.line), cx)
+        }).collect::<Vec<_>>();
+        Some(
+            v_flex()
+                .p_2()
+                .gap_1()
+                .border_b_1()
+                .border_color(cx.theme().colors().border)
+                .child(Label::new("Longest methods").size(LabelSize::Small).color(Color::Muted))
+                .children(methods)
+                .child(Label::new("Longest SOQL queries").size(LabelSize::Small).color(Color::Muted))
+                .when(profile.queries.is_empty(), |this| this.child(Label::new("No SOQL queries in the logs").size(LabelSize::Small)))
+                .children(queries)
+                .into_any_element(),
+        )
     }
 
     fn open_frame(&mut self, frame: StackFrame, window: &mut Window, cx: &mut Context<Self>) {
@@ -613,7 +679,7 @@ impl Render for TestsPanel {
             .size_full()
             .into_any_element()
         };
-        let detail = v_flex().size_full().children(self.details(cx)).child(div().flex_1().min_h_0().child(self.log.clone()));
+        let detail = v_flex().size_full().children(self.details(cx)).children(self.profile_details(cx)).child(div().flex_1().min_h_0().child(self.log.clone()));
         h_flex()
             .size_full()
             .items_stretch()

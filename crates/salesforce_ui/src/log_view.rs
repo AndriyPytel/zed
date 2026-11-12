@@ -46,6 +46,12 @@ fn tone_color(tone: Tone, cx: &App) -> Hsla {
     }
 }
 
+/// Where `lines[index]` starts in the unfiltered raw text: the headline, then one entry per line.
+fn line_offset(headline: &str, lines: &[LogLine], index: usize) -> usize {
+    let head = if headline.is_empty() { 0 } else { headline.len() + 1 };
+    head + lines.iter().take(index).map(|line| line.text().len() + 1).sum::<usize>()
+}
+
 pub enum LogEvent {
     OpenId(String),
 }
@@ -145,6 +151,20 @@ impl LogView {
         self.tree = LogTree::build(&self.lines);
         self.collapsed.clear();
         self.refresh(window, cx);
+    }
+
+    /// Clears the filters and puts the cursor at the start of `lines[index]`.
+    pub fn reveal_line(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.debug_only = false;
+        self.search.update(cx, |search, cx| search.set_text("", window, cx));
+        self.mode = LogMode::Raw;
+        self.refresh(window, cx);
+        let start = line_offset(&self.headline, &self.lines, index);
+        self.editor.update(cx, |editor, cx| {
+            editor.change_selections(SelectionEffects::default(), window, cx, |selections| {
+                selections.select_ranges([MultiBufferOffset(start)..MultiBufferOffset(start)]);
+            });
+        });
     }
 
     pub fn set_error(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -489,5 +509,19 @@ impl Render for LogView {
                     .child(div().flex_1().h_full().min_w_0().overflow_hidden().child(body)),
             )
             .child(self.render_mode_bar(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_starts_after_the_headline_and_the_lines_before_it() {
+        let lines = parse("12:00:00.0 (1)|EXECUTION_STARTED\n12:00:00.0 (2)|USER_DEBUG|[1]|DEBUG|hi\nmore\n12:00:00.0 (3)|EXECUTION_FINISHED\n");
+        let text = format!("head\n{}", lines.iter().map(LogLine::text).collect::<Vec<_>>().join("\n"));
+        for (index, line) in lines.iter().enumerate() {
+            assert!(text[line_offset("head", &lines, index)..].starts_with(&line.text()));
+        }
     }
 }

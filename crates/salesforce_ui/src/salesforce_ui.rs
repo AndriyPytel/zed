@@ -138,11 +138,11 @@ pub fn init(cx: &mut App) {
             workspace.toggle_panel_focus::<TestsPanel>(window, cx);
         });
         workspace.register_action(|workspace, action: &zed_actions::salesforce::RunTests, window, cx| {
-            apex_tests::start(workspace, action.tests.clone(), action.coverage, window, cx);
+            apex_tests::start(workspace, action.tests.clone(), action.coverage, action.profile, window, cx);
         });
         workspace.register_action(|workspace, action: &zed_actions::salesforce::RunTestsPaths, window, cx| {
             let paths: Vec<PathBuf> = action.paths.iter().map(PathBuf::from).collect();
-            apex_tests::start(workspace, apex_tests::tests_from_paths(&paths), false, window, cx);
+            apex_tests::start(workspace, apex_tests::tests_from_paths(&paths), false, false, window, cx);
         });
         workspace.register_action(|workspace, _: &zed_actions::salesforce::RunTestsContext, window, cx| {
             apex_tests::start_at_cursor(workspace, window, cx);
