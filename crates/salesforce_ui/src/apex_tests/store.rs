@@ -55,7 +55,7 @@ pub fn history_path(root: &Path) -> PathBuf {
     root.join(".zed/salesforce-test-history.json")
 }
 
-fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

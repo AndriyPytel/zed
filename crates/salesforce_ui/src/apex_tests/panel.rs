@@ -6,6 +6,7 @@ use super::{
     store::{self, HISTORY_LIMIT, SavedRun},
 };
 use crate::ToggleTests;
+use crate::coverage;
 use crate::log_analyzer::parse_log_body;
 use crate::log_view::LogView;
 use crate::org::load_orgs;
@@ -222,6 +223,12 @@ impl TestsPanel {
         let task = cx.spawn_in(window, async move |this, cx| {
             let outcome = Self::execute(&this, index, &config, profile, &cwd, cx).await;
             this.update_in(cx, |this, window, cx| {
+                if config.coverage
+                    && let Ok(parsed) = &outcome
+                    && let Err(error) = coverage::record_run(&cwd, parsed.coverage.clone(), cx)
+                {
+                    this.toast(error.to_string(), cx);
+                }
                 let run = &mut this.runs[index];
                 run.pid = None;
                 run.state = match outcome {
