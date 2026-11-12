@@ -309,6 +309,7 @@ struct EntryDetails {
     diagnostic_mark: Option<DiagnosticMark>,
     reserves_chevron_slot: bool,
     diagnostic_count: Option<DiagnosticCount>,
+    coverage: Option<(SharedString, Color)>,
     git_status: GitSummary,
     is_private: bool,
     worktree_id: WorktreeId,
@@ -847,6 +848,11 @@ impl ProjectPanel {
             .detach();
 
             cx.observe_global::<FileIcons>(|_, cx| {
+                cx.notify();
+            })
+            .detach();
+
+            cx.observe_global::<salesforce_ui::coverage::CoverageCache>(|_, cx| {
                 cx.notify();
             })
             .detach();
@@ -6244,6 +6250,7 @@ impl ProjectPanel {
         let diagnostic_mark = details.diagnostic_mark;
         let reserves_chevron_slot = details.reserves_chevron_slot;
         let diagnostic_count = details.diagnostic_count;
+        let coverage = details.coverage.clone();
         let item_colors = get_item_color(is_sticky, cx);
 
         let canonical_path = details.canonical_path.clone();
@@ -6739,6 +6746,7 @@ impl ProjectPanel {
                     .when(
                         canonical_path.is_some()
                             || diagnostic_count.is_some()
+                            || coverage.is_some()
                             || git_indicator.is_some(),
                         |this| {
                             let symlink_element = canonical_path.map(|path| {
@@ -6780,6 +6788,11 @@ impl ProjectPanel {
                                                         .color(Color::Warning),
                                                 )
                                             },
+                                        )
+                                    })
+                                    .when_some(coverage, |this, (label, color)| {
+                                        this.child(
+                                            Label::new(label).size(LabelSize::Small).color(color),
                                         )
                                     })
                                     .when_some(git_indicator, |this, (label, color)| {
@@ -7277,6 +7290,26 @@ impl ProjectPanel {
             .get(&(worktree_id, entry.path.clone()))
             .copied();
 
+        let coverage = self
+            .project
+            .read(cx)
+            .worktree_for_id(worktree_id, cx)
+            .map(|worktree| {
+                let worktree = worktree.read(cx);
+                (worktree.abs_path().to_path_buf(), worktree.absolutize(&entry.path))
+            })
+            .and_then(|(root, path)| {
+                salesforce_ui::coverage::badge_for(&root, &path, entry.is_dir(), cx)
+            })
+            .map(|badge| {
+                let color = if badge.meets_threshold {
+                    Color::Success
+                } else {
+                    Color::Error
+                };
+                (SharedString::from(badge.text), color)
+            });
+
         let diagnostic_mark = if icon.is_some() || chevron.is_some() {
             entry_diagnostic_aware_icon_decoration_and_color(diagnostic_severity).map(
                 |(kind, _)| {
@@ -7330,6 +7363,7 @@ impl ProjectPanel {
             diagnostic_mark,
             reserves_chevron_slot,
             diagnostic_count,
+            coverage,
             git_status,
             is_private: entry.is_private,
             worktree_id,

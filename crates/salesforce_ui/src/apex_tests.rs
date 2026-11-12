@@ -6,6 +6,7 @@ mod watch;
 pub use panel::TestsPanel;
 use store::SavedRun;
 
+use crate::coverage;
 use crate::levels::preset_levels;
 use crate::logging::{create_record, delete_record, level_record_values, query, records, text, update_record};
 use crate::org::{Org, OrgList};
@@ -67,6 +68,7 @@ impl TestResult {
 pub struct ParsedRun {
     pub test_run_id: Option<String>,
     pub results: Vec<TestResult>,
+    pub coverage: Vec<(String, coverage::ClassCoverage)>,
 }
 
 /// `sf apex run test --json --wait N` with classes and methods through `--tests`;
@@ -100,7 +102,11 @@ pub fn parse_run(result: &Value) -> ParsedRun {
             log_id: test["apexLogId"].as_str().map(str::to_string),
         })
         .collect();
-    ParsedRun { test_run_id: result["summary"]["testRunId"].as_str().map(str::to_string), results }
+    ParsedRun {
+        test_run_id: result["summary"]["testRunId"].as_str().map(str::to_string),
+        results,
+        coverage: coverage::parse_coverage(result),
+    }
 }
 
 pub fn failed_selection(results: &[TestResult]) -> Vec<String> {
@@ -439,6 +445,13 @@ mod tests {
         assert!(run.results[0].outcome.passed());
         assert_eq!(run.results[0].run_time_ms, 12);
         assert_eq!(run.results[0].log_id.as_deref(), Some("07L000000000001AAA"));
+    }
+
+    #[test]
+    fn a_coverage_run_carries_the_coverage_of_its_classes() {
+        let run = parse_run(&fixture("apex_test_coverage")["result"]);
+        assert_eq!(run.coverage.len(), 2);
+        assert!(parse_run(&fixture("apex_test_pass")["result"]).coverage.is_empty());
     }
 
     #[test]

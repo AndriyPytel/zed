@@ -1,4 +1,5 @@
 mod anonymous_apex;
+pub mod coverage;
 pub mod apex_tests;
 pub mod apex_soap;
 mod deployments;
@@ -59,6 +60,10 @@ actions!(
         ToggleDeployments,
         /// Toggles the Tests panel.
         ToggleTests,
+        /// Shows or hides the Apex code coverage in the project panel and editor gutters.
+        ToggleCoverage,
+        /// Removes all stored Apex code coverage.
+        ClearCoverage,
         /// Runs the query in the SOQL Query panel.
         RunSoqlQuery,
         /// Opens the deployment scope with the locally modified components checked.
@@ -89,10 +94,13 @@ impl Settings for SalesforceSettings {
 }
 
 pub fn init(cx: &mut App) {
-    cx.observe_new(|_: &mut Editor, window, cx| {
+    coverage::init(cx);
+    cx.observe_new(|editor: &mut Editor, window, cx| {
         let Some(window) = window else {
             return;
         };
+        cx.observe_global::<coverage::CoverageCache>(coverage::refresh_gutter).detach();
+        coverage::refresh_gutter(editor, cx);
         cx.subscribe_in(&cx.entity(), window, |editor, _, event: &EditorEvent, window, cx| {
             if !matches!(event, EditorEvent::Saved) {
                 return;
@@ -142,6 +150,18 @@ pub fn init(cx: &mut App) {
         });
         workspace.register_action(|workspace, _: &ToggleTests, window, cx| {
             workspace.toggle_panel_focus::<TestsPanel>(window, cx);
+        });
+        workspace.register_action(|workspace, _: &ToggleCoverage, _, cx| {
+            let root = panel_kit::working_directory(workspace.project(), cx);
+            if let Err(error) = coverage::toggle(&root, cx) {
+                workspace.show_toast(Toast::new(NotificationId::unique::<coverage::CoverageToast>(), error.to_string()), cx);
+            }
+        });
+        workspace.register_action(|workspace, _: &ClearCoverage, _, cx| {
+            let root = panel_kit::working_directory(workspace.project(), cx);
+            if let Err(error) = coverage::clear(&root, cx) {
+                workspace.show_toast(Toast::new(NotificationId::unique::<coverage::CoverageToast>(), error.to_string()), cx);
+            }
         });
         workspace.register_action(|workspace, action: &zed_actions::salesforce::RunTests, window, cx| {
             apex_tests::start(workspace, action.tests.clone(), action.coverage, window, cx);
