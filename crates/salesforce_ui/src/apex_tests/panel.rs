@@ -1,6 +1,6 @@
 use super::{
     Outcome, ParsedRun, Profile, StackFrame, TestResult, abort_queue_items, abort_running_classes, assign_logs, failed_selection, fetch_logs,
-    build_profile, find_apex_file, resolve_org, selection_label, stack_frame, start_trace, stop_trace, test_run_id_from_message,
+    build_profile, find_apex_file, resolve_org, selection_label, stack_frame, TraceFlag, start_trace, stop_trace, test_run_id_from_message,
     run_config,
     watch::Watcher,
     store::{self, HISTORY_LIMIT, SavedRun},
@@ -286,13 +286,13 @@ impl TestsPanel {
         let since: DateTime<Utc> = Utc::now() - Duration::minutes(1);
         let flag = {
             let (cwd, username) = (cwd.clone(), org.username.clone());
-            cx.background_spawn(async move { start_trace(profile, &username, &cwd).await }).await.log_err().flatten()
+            cx.background_spawn(async move { start_trace(profile, &username, &cwd).await }).await.log_err()
         };
         let result = Self::run_cli(this, index, config, &org.username, cwd, cx).await;
         let mut parsed = match result {
             Ok(parsed) => parsed,
             Err(error) => {
-                Self::end_trace(flag, &org.username, cwd, cx).await;
+                Self::end_trace(this, flag, &org.username, cwd, cx).await;
                 return Err(error);
             }
         };
@@ -300,16 +300,18 @@ impl TestsPanel {
             let (cwd, username) = (cwd.clone(), org.username.clone());
             cx.background_spawn(async move { fetch_logs(since, &username, &cwd).await }).await.log_err().unwrap_or_default()
         };
-        Self::end_trace(flag, &org.username, cwd, cx).await;
+        Self::end_trace(this, flag, &org.username, cwd, cx).await;
         assign_logs(&mut parsed.results, &logs);
         this.update(cx, |this, _| this.runs[index].logs = logs.into_iter().collect()).log_err();
         Ok(parsed)
     }
 
-    async fn end_trace(flag: Option<String>, username: &str, cwd: &PathBuf, cx: &mut AsyncWindowContext) {
+    async fn end_trace(this: &WeakEntity<Self>, flag: Option<TraceFlag>, username: &str, cwd: &PathBuf, cx: &mut AsyncWindowContext) {
         if let Some(flag) = flag {
             let (cwd, username) = (cwd.clone(), username.to_string());
-            cx.background_spawn(async move { stop_trace(&flag, &username, &cwd).await }).await.log_err();
+            if let Err(error) = cx.background_spawn(async move { stop_trace(&flag, &username, &cwd).await }).await {
+                this.update(cx, |this, cx| this.toast(error.to_string(), cx)).log_err();
+            }
         }
     }
 

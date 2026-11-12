@@ -101,6 +101,7 @@ mod tests {
 
     fn result(method: &str, run_time_ms: u64, log_id: &str) -> TestResult {
         TestResult {
+            namespace: None,
             class: "FslSlotTest".into(),
             method: method.into(),
             outcome: Outcome::Pass,
