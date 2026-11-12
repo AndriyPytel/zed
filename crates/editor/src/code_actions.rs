@@ -58,6 +58,10 @@ impl Editor {
             .runnables((buffer_id, buffer_row))
             .map(|t| Arc::new(t.to_owned()));
 
+        let salesforce_tests = match deployed_from {
+            Some(CodeActionSource::Indicator(_)) => None,
+            _ => tasks.as_ref().and_then(|tasks| tasks.salesforce_tests.clone()),
+        };
         let project = self.project.clone();
         let runnable_task = match deployed_from {
             Some(CodeActionSource::Indicator(_)) => Task::ready(Ok(Default::default())),
@@ -144,6 +148,7 @@ impl Editor {
                     resolved_tasks,
                     code_actions,
                     debug_scenarios,
+                    salesforce_tests,
                     task_context.unwrap_or_default(),
                 );
 
@@ -275,6 +280,16 @@ impl Editor {
                     )
                     .await
                 }))
+            }
+            CodeActionsItem::SalesforceTests { tests, coverage } => {
+                window.dispatch_action(
+                    Box::new(zed_actions::salesforce::RunTests {
+                        tests: vec![tests],
+                        coverage,
+                    }),
+                    cx,
+                );
+                Some(Task::ready(Ok(())))
             }
             CodeActionsItem::DebugScenario(scenario) => {
                 let context = actions_menu.actions.context.into();

@@ -1853,6 +1853,7 @@ pub struct CodeActionContents {
     tasks: Option<Rc<ResolvedTasks>>,
     actions: Option<Rc<[AvailableCodeAction]>>,
     debug_scenarios: Vec<DebugScenario>,
+    salesforce_tests: Option<String>,
     pub(crate) context: TaskContext,
 }
 
@@ -1861,12 +1862,14 @@ impl CodeActionContents {
         tasks: Option<ResolvedTasks>,
         actions: Option<Rc<[AvailableCodeAction]>>,
         debug_scenarios: Vec<DebugScenario>,
+        salesforce_tests: Option<String>,
         context: TaskContext,
     ) -> Self {
         Self {
             tasks: tasks.map(Rc::new),
             actions,
             debug_scenarios,
+            salesforce_tests,
             context,
         }
     }
@@ -1878,7 +1881,8 @@ impl CodeActionContents {
     fn len(&self) -> usize {
         let tasks_len = self.tasks.as_ref().map_or(0, |tasks| tasks.templates.len());
         let code_actions_len = self.actions.as_ref().map_or(0, |actions| actions.len());
-        tasks_len + code_actions_len + self.debug_scenarios.len()
+        let salesforce_len = if self.salesforce_tests.is_some() { 2 } else { 0 };
+        tasks_len + code_actions_len + self.debug_scenarios.len() + salesforce_len
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1906,6 +1910,16 @@ impl CodeActionContents {
                     .cloned()
                     .map(CodeActionsItem::DebugScenario),
             )
+            .chain(self.salesforce_items())
+    }
+
+    fn salesforce_items(&self) -> impl Iterator<Item = CodeActionsItem> + '_ {
+        self.salesforce_tests.iter().flat_map(|tests| {
+            [false, true].map(|coverage| CodeActionsItem::SalesforceTests {
+                tests: tests.clone(),
+                coverage,
+            })
+        })
     }
 
     pub fn get(&self, mut index: usize) -> Option<CodeActionsItem> {
@@ -1927,10 +1941,10 @@ impl CodeActionContents {
             }
         }
 
-        self.debug_scenarios
-            .get(index)
-            .cloned()
-            .map(CodeActionsItem::DebugScenario)
+        if let Some(scenario) = self.debug_scenarios.get(index) {
+            return Some(CodeActionsItem::DebugScenario(scenario.clone()));
+        }
+        self.salesforce_items().nth(index - self.debug_scenarios.len())
     }
 }
 
@@ -1942,6 +1956,10 @@ pub enum CodeActionsItem {
         provider: Rc<dyn CodeActionProvider>,
     },
     DebugScenario(DebugScenario),
+    SalesforceTests {
+        tests: String,
+        coverage: bool,
+    },
 }
 
 impl CodeActionsItem {
@@ -1950,6 +1968,7 @@ impl CodeActionsItem {
             Self::CodeAction { action, .. } => action.lsp_action.title().to_owned(),
             Self::Task(_, task) => task.resolved_label.clone(),
             Self::DebugScenario(scenario) => scenario.label.to_string(),
+            Self::SalesforceTests { coverage, .. } => salesforce_tests_label(*coverage).to_string(),
         }
     }
 
@@ -1958,8 +1977,13 @@ impl CodeActionsItem {
             Self::CodeAction { action, .. } => action.lsp_action.title().replace("\n", ""),
             Self::Task(_, task) => task.resolved_label.replace("\n", ""),
             Self::DebugScenario(scenario) => format!("debug: {}", scenario.label),
+            Self::SalesforceTests { coverage, .. } => salesforce_tests_label(*coverage).to_string(),
         }
     }
+}
+
+fn salesforce_tests_label(coverage: bool) -> &'static str {
+    if coverage { "Run with Coverage" } else { "Run" }
 }
 
 pub struct CodeActionsMenu {
@@ -2114,6 +2138,9 @@ impl CodeActionsMenu {
                     }
                     CodeActionsItem::DebugScenario(scenario) => {
                         format!("debug: {}", scenario.label).chars().count()
+                    }
+                    CodeActionsItem::SalesforceTests { coverage, .. } => {
+                        salesforce_tests_label(*coverage).len()
                     }
                 })
                 .map(|(ix, _)| ix),

@@ -1,0 +1,678 @@
+use super::{
+    Outcome, ParsedRun, StackFrame, TestResult, abort_queue_items, assign_logs, failed_selection, fetch_logs,
+    find_apex_file, run_args, selection_label, stack_frame, start_trace, stop_trace, test_run_id_from_message,
+};
+use crate::ToggleTests;
+use crate::log_analyzer::parse_log_body;
+use crate::log_view::LogView;
+use crate::org::load_orgs;
+use crate::panel_kit::{splitter, working_directory};
+use crate::sf::{parse_envelope, run_sf, sf_path};
+use chrono::{DateTime, Duration, Utc};
+use collections::{HashMap, HashSet};
+use editor::{Editor, SelectionEffects};
+use gpui::{
+    Action, AnyElement, App, AppContext, AsyncWindowContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, Pixels, Render, Task, UniformListScrollHandle, WeakEntity, Window, px, uniform_list,
+};
+use language::Point;
+use project::Project;
+use std::ops::Range;
+use std::path::PathBuf;
+use ui::{Tooltip, prelude::*};
+use util::ResultExt;
+use util::command::{Stdio, new_command};
+use workspace::{
+    OpenOptions, Toast, Workspace,
+    dock::{DockPosition, Panel, PanelEvent},
+    notifications::NotificationId,
+};
+
+struct TestsToast;
+
+#[derive(Clone, Debug, PartialEq)]
+enum RunState {
+    Running,
+    Finished,
+    Stopped,
+    Failed(String),
+}
+
+struct Run {
+    tests: Vec<String>,
+    coverage: bool,
+    state: RunState,
+    org: Option<String>,
+    username: Option<String>,
+    cwd: PathBuf,
+    pid: Option<u32>,
+    stop_requested: bool,
+    test_run_id: Option<String>,
+    results: Vec<TestResult>,
+    logs: HashMap<String, String>,
+    task: Option<Task<()>>,
+}
+
+impl Run {
+    fn title(&self) -> String {
+        let label = selection_label(&self.tests);
+        if self.coverage { format!("{label} (coverage)") } else { label }
+    }
+
+    fn summary(&self) -> String {
+        match &self.state {
+            RunState::Running => "Running…".to_string(),
+            RunState::Stopped => "Stopped".to_string(),
+            RunState::Failed(_) => "Failed to run".to_string(),
+            RunState::Finished => {
+                let passed = self.results.iter().filter(|result| result.outcome.passed()).count();
+                format!("{passed}/{} passed", self.results.len())
+            }
+        }
+    }
+
+    fn classes(&self) -> Vec<String> {
+        let mut classes: Vec<String> = Vec::new();
+        for result in &self.results {
+            if !classes.contains(&result.class) {
+                classes.push(result.class.clone());
+            }
+        }
+        classes
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Selected {
+    Run(usize),
+    Class(usize, String),
+    Method(usize, usize),
+}
+
+impl Selected {
+    fn run(&self) -> usize {
+        match self {
+            Self::Run(run) | Self::Class(run, _) | Self::Method(run, _) => *run,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Row {
+    Run(usize),
+    Class(usize, String),
+    Method(usize, usize),
+}
+
+pub struct TestsPanel {
+    workspace: WeakEntity<Workspace>,
+    project: Entity<Project>,
+    runs: Vec<Run>,
+    selected: Option<Selected>,
+    collapsed: HashSet<(usize, Option<String>)>,
+    log: Entity<LogView>,
+    log_task: Option<Task<()>>,
+    split: f32,
+    scroll: UniformListScrollHandle,
+    focus_handle: FocusHandle,
+}
+
+fn outcome_style(outcome: Outcome) -> (IconName, Color) {
+    match outcome {
+        Outcome::Pass => (IconName::Check, Color::Success),
+        Outcome::Skip => (IconName::Circle, Color::Muted),
+        Outcome::Fail | Outcome::CompileFail => (IconName::XCircle, Color::Error),
+    }
+}
+
+impl TestsPanel {
+    pub async fn load(workspace: WeakEntity<Workspace>, mut cx: AsyncWindowContext) -> anyhow::Result<Entity<Self>> {
+        workspace.update_in(&mut cx, |workspace, window, cx| cx.new(|cx| Self::new(workspace, window, cx)))
+    }
+
+    fn new(workspace: &Workspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            workspace: workspace.weak_handle(),
+            project: workspace.project().clone(),
+            runs: Vec::new(),
+            selected: None,
+            collapsed: HashSet::default(),
+            log: cx.new(|cx| LogView::new(window, cx)),
+            log_task: None,
+            split: 0.5,
+            scroll: UniformListScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    fn toast(&self, message: String, cx: &mut App) {
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.show_toast(Toast::new(NotificationId::unique::<TestsToast>(), message), cx)
+            })
+            .log_err();
+    }
+
+    pub fn start(&mut self, tests: Vec<String>, coverage: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if tests.is_empty() {
+            self.toast("No Apex test classes in the selection".to_string(), cx);
+            return;
+        }
+        let index = self.runs.len();
+        let cwd = working_directory(&self.project, cx);
+        self.runs.push(Run {
+            tests: tests.clone(),
+            coverage,
+            state: RunState::Running,
+            org: None,
+            username: None,
+            cwd: cwd.clone(),
+            pid: None,
+            stop_requested: false,
+            test_run_id: None,
+            results: Vec::new(),
+            logs: HashMap::default(),
+            task: None,
+        });
+        self.select(Selected::Run(index), window, cx);
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let outcome = Self::execute(&this, index, &tests, coverage, &cwd, cx).await;
+            this.update_in(cx, |this, window, cx| {
+                let run = &mut this.runs[index];
+                run.pid = None;
+                run.state = match outcome {
+                    Ok(parsed) => {
+                        run.test_run_id = parsed.test_run_id;
+                        run.results = parsed.results;
+                        RunState::Finished
+                    }
+                    Err(_) if run.stop_requested => RunState::Stopped,
+                    Err(message) => {
+                        run.test_run_id = test_run_id_from_message(&message);
+                        RunState::Failed(message)
+                    }
+                };
+                if this.selected.as_ref().is_some_and(|selected| selected.run() == index) {
+                    let selected = this.selected.clone();
+                    if let Some(selected) = selected {
+                        this.select(selected, window, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        });
+        self.runs[index].task = Some(task);
+    }
+
+    async fn execute(
+        this: &WeakEntity<Self>,
+        index: usize,
+        tests: &[String],
+        coverage: bool,
+        cwd: &PathBuf,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<ParsedRun, String> {
+        let orgs = {
+            let cwd = cwd.clone();
+            cx.background_spawn(async move { load_orgs(&cwd).await }).await.map_err(|error| error.to_string())?
+        };
+        let org = orgs
+            .default
+            .and_then(|default| orgs.orgs.get(default).cloned())
+            .ok_or("No default org: run `sf config set target-org`")?;
+        this.update(cx, |this, cx| {
+            let run = &mut this.runs[index];
+            run.org = Some(org.alias.clone().unwrap_or_else(|| org.username.clone()));
+            run.username = Some(org.username.clone());
+            cx.notify();
+        })
+        .log_err();
+        let since: DateTime<Utc> = Utc::now() - Duration::minutes(1);
+        let flag = {
+            let (cwd, username) = (cwd.clone(), org.username.clone());
+            cx.background_spawn(async move { start_trace(&username, &cwd).await }).await.log_err().flatten()
+        };
+        let result = Self::run_cli(this, index, tests, coverage, &org.username, cwd, cx).await;
+        let mut parsed = match result {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                Self::end_trace(flag, &org.username, cwd, cx).await;
+                return Err(error);
+            }
+        };
+        let logs = {
+            let (cwd, username) = (cwd.clone(), org.username.clone());
+            cx.background_spawn(async move { fetch_logs(since, &username, &cwd).await }).await.log_err().unwrap_or_default()
+        };
+        Self::end_trace(flag, &org.username, cwd, cx).await;
+        assign_logs(&mut parsed.results, &logs);
+        this.update(cx, |this, _| this.runs[index].logs = logs.into_iter().collect()).log_err();
+        Ok(parsed)
+    }
+
+    async fn end_trace(flag: Option<String>, username: &str, cwd: &PathBuf, cx: &mut AsyncWindowContext) {
+        if let Some(flag) = flag {
+            let (cwd, username) = (cwd.clone(), username.to_string());
+            cx.background_spawn(async move { stop_trace(&flag, &username, &cwd).await }).await.log_err();
+        }
+    }
+
+    async fn run_cli(
+        this: &WeakEntity<Self>,
+        index: usize,
+        tests: &[String],
+        coverage: bool,
+        username: &str,
+        cwd: &PathBuf,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<ParsedRun, String> {
+        let child = new_command("sf")
+            .args(run_args(tests, coverage, username))
+            .arg("--json")
+            .env("PATH", sf_path())
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("failed to start sf: {error}"))?;
+        let pid = child.id();
+        this.update(cx, |this, cx| {
+            this.runs[index].pid = Some(pid);
+            cx.notify();
+        })
+        .log_err();
+        let output = cx
+            .background_spawn(async move { child.output().await })
+            .await
+            .map_err(|error| error.to_string())?;
+        let result = parse_envelope(&output.stdout, &String::from_utf8_lossy(&output.stderr)).map_err(|error| error.to_string())?;
+        Ok(super::parse_run(&result))
+    }
+
+    pub fn rerun(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(run) = self.current_run().filter(|run| run.state != RunState::Running) else {
+            return;
+        };
+        let (tests, coverage) = (run.tests.clone(), run.coverage);
+        self.start(tests, coverage, window, cx);
+    }
+
+    pub fn rerun_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(run) = self.current_run().filter(|run| run.state != RunState::Running) else {
+            return;
+        };
+        let (tests, coverage) = (failed_selection(&run.results), run.coverage);
+        self.start(tests, coverage, window, cx);
+    }
+
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.selected.as_ref().map(Selected::run) else {
+            return;
+        };
+        let run = &mut self.runs[index];
+        match (&run.state, run.pid, run.test_run_id.clone(), run.username.clone()) {
+            (RunState::Running, Some(pid), ..) => {
+                run.stop_requested = true;
+                cx.background_spawn(async move {
+                    new_command("kill").args(["-INT", &pid.to_string()]).status().await.log_err();
+                })
+                .detach();
+            }
+            (RunState::Failed(_), _, Some(test_run_id), Some(username)) => {
+                let cwd = run.cwd.clone();
+                run.task = Some(cx.spawn(async move |this, cx| {
+                    let aborted = cx
+                        .background_spawn(async move { abort_queue_items(&test_run_id, &username, &cwd).await })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        match aborted {
+                            Ok(()) => this.runs[index].state = RunState::Stopped,
+                            Err(error) => this.toast(format!("Stop failed: {error}"), cx),
+                        }
+                        cx.notify();
+                    })
+                    .log_err();
+                }));
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn current_run(&self) -> Option<&Run> {
+        self.selected.as_ref().map(Selected::run).or(self.runs.len().checked_sub(1)).and_then(|index| self.runs.get(index))
+    }
+
+    fn can_stop(&self) -> bool {
+        self.current_run().is_some_and(|run| match &run.state {
+            RunState::Running => run.pid.is_some() && !run.stop_requested,
+            RunState::Failed(_) => run.test_run_id.is_some(),
+            _ => false,
+        })
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for (index, run) in self.runs.iter().enumerate().rev() {
+            rows.push(Row::Run(index));
+            if self.collapsed.contains(&(index, None)) {
+                continue;
+            }
+            for class in run.classes() {
+                rows.push(Row::Class(index, class.clone()));
+                if self.collapsed.contains(&(index, Some(class.clone()))) {
+                    continue;
+                }
+                rows.extend(
+                    run.results
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, result)| result.class == class)
+                        .map(|(result, _)| Row::Method(index, result)),
+                );
+            }
+        }
+        rows
+    }
+
+    fn select(&mut self, selected: Selected, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = Some(selected.clone());
+        self.log_task = None;
+        let run = &self.runs[selected.run()];
+        match &selected {
+            Selected::Method(_, result) => {
+                let result = run.results[*result].clone();
+                self.open_log(selected.run(), result, window, cx);
+            }
+            _ => {
+                let (state, summary) = (run.state.clone(), run.summary());
+                self.log.update(cx, |log, cx| match state {
+                    RunState::Failed(message) => log.set_error(&message, window, cx),
+                    _ => log.set_message(&summary, window, cx),
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_log(&mut self, index: usize, result: TestResult, window: &mut Window, cx: &mut Context<Self>) {
+        let headline = result.full_name();
+        let Some(log_id) = result.log_id else {
+            self.log.update(cx, |log, cx| log.set_message("No log for this test", window, cx));
+            return;
+        };
+        if let Some(body) = self.runs[index].logs.get(&log_id) {
+            self.log.update(cx, |log, cx| log.set_log(&headline, body, window, cx));
+            return;
+        }
+        let (Some(username), cwd) = (self.runs[index].username.clone(), self.runs[index].cwd.clone()) else {
+            return;
+        };
+        self.log.update(cx, |log, cx| log.set_message("Loading log…", window, cx));
+        self.log_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let id = log_id.clone();
+            let fetched = cx
+                .background_spawn(async move {
+                    run_sf(&["apex", "get", "log", "--log-id", &id, "--target-org", &username], &cwd).await
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.log.update(cx, |log, cx| match fetched.as_ref().map(parse_log_body) {
+                    Ok(Some(body)) => {
+                        log.set_log(&headline, &body, window, cx);
+                        this.runs[index].logs.insert(log_id, body);
+                    }
+                    Ok(None) => log.set_message("The log has no body", window, cx),
+                    Err(error) => log.set_error(&error.to_string(), window, cx),
+                });
+            })
+            .log_err();
+        }));
+    }
+
+    fn open_frame(&mut self, frame: StackFrame, window: &mut Window, cx: &mut Context<Self>) {
+        let root = working_directory(&self.project, cx);
+        let Some(path) = find_apex_file(&root, &frame.name) else {
+            self.toast(format!("Cannot find {} in the project", frame.name), cx);
+            return;
+        };
+        self.workspace
+            .update(cx, |workspace, cx| {
+                let task = workspace.open_abs_path(path, OpenOptions::default(), window, cx);
+                cx.spawn_in(window, async move |_, cx| {
+                    let item = task.await?;
+                    cx.update(|window, cx| {
+                        if let Some(target) = item.downcast::<Editor>() {
+                            target.update(cx, |editor, cx| {
+                                let point = Point::new(frame.line.saturating_sub(1), 0);
+                                editor.change_selections(SelectionEffects::default(), window, cx, |selections| {
+                                    selections.select_ranges([point..point]);
+                                });
+                            });
+                        }
+                    })
+                })
+                .detach_and_log_err(cx);
+            })
+            .log_err();
+    }
+
+    fn toggle(&mut self, key: (usize, Option<String>), cx: &mut Context<Self>) {
+        if !self.collapsed.remove(&key) {
+            self.collapsed.insert(key);
+        }
+        cx.notify();
+    }
+
+    fn row(&self, row: &Row, position: usize, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let frame = h_flex().id(("sf-test-row", position)).h(px(26.)).w_full().items_center().gap_1().hover(|style| style.bg(colors.element_hover));
+        match row.clone() {
+            Row::Run(index) => {
+                let run = &self.runs[index];
+                let (icon, color) = match &run.state {
+                    RunState::Running => (IconName::ArrowCircle, Color::Accent),
+                    RunState::Finished if run.results.iter().all(|result| result.outcome.passed()) => (IconName::Check, Color::Success),
+                    RunState::Stopped => (IconName::Stop, Color::Muted),
+                    _ => (IconName::XCircle, Color::Error),
+                };
+                let selected = self.selected == Some(Selected::Run(index));
+                let org = run.org.clone().map(|org| format!("  {org}")).unwrap_or_default();
+                frame
+                    .when(selected, |row| row.bg(colors.element_selected))
+                    .px_2()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle((index, None), cx);
+                        this.select(Selected::Run(index), window, cx);
+                    }))
+                    .child(Icon::new(icon).size(IconSize::Small).color(color))
+                    .child(Label::new(run.title()).single_line())
+                    .child(Label::new(format!("{}{org}", run.summary())).color(Color::Muted).size(LabelSize::Small).single_line())
+                    .into_any_element()
+            }
+            Row::Class(index, class) => {
+                let results: Vec<&TestResult> = self.runs[index].results.iter().filter(|result| result.class == class).collect();
+                let passed = results.iter().all(|result| result.outcome.passed());
+                let (icon, color) = if passed { (IconName::Check, Color::Success) } else { (IconName::XCircle, Color::Error) };
+                let selected = self.selected == Some(Selected::Class(index, class.clone()));
+                let count = results.iter().filter(|result| result.outcome.passed()).count();
+                let label = format!("{count}/{}", results.len());
+                let key = class.clone();
+                frame
+                    .when(selected, |row| row.bg(colors.element_selected))
+                    .pl(px(24.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle((index, Some(key.clone())), cx);
+                        this.select(Selected::Class(index, key.clone()), window, cx);
+                    }))
+                    .child(Icon::new(icon).size(IconSize::Small).color(color))
+                    .child(Label::new(class).single_line())
+                    .child(Label::new(label).color(Color::Muted).size(LabelSize::Small))
+                    .into_any_element()
+            }
+            Row::Method(index, result_index) => {
+                let result = &self.runs[index].results[result_index];
+                let (icon, color) = outcome_style(result.outcome);
+                let selected = self.selected == Some(Selected::Method(index, result_index));
+                frame
+                    .when(selected, |row| row.bg(colors.element_selected))
+                    .pl(px(48.))
+                    .on_click(cx.listener(move |this, _, window, cx| this.select(Selected::Method(index, result_index), window, cx)))
+                    .child(Icon::new(icon).size(IconSize::Small).color(color))
+                    .child(Label::new(result.method.clone()).single_line())
+                    .child(Label::new(format!("{} ms", result.run_time_ms)).color(Color::Muted).size(LabelSize::Small))
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn details(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(Selected::Method(index, result_index)) = self.selected.clone() else {
+            return None;
+        };
+        let result = self.runs[index].results.get(result_index)?;
+        if result.outcome.passed() {
+            return None;
+        }
+        let frame = result.stack_trace.as_deref().and_then(stack_frame);
+        let trace = result.stack_trace.clone();
+        Some(
+            v_flex()
+                .p_2()
+                .gap_1()
+                .border_b_1()
+                .border_color(cx.theme().colors().border)
+                .child(Label::new(result.message.clone().unwrap_or_else(|| "Failed".to_string())).color(Color::Error))
+                .when_some(trace.zip(frame), |this, (trace, frame)| {
+                    this.child(
+                        Button::new("sf-test-frame", trace)
+                            .label_size(LabelSize::Small)
+                            .style(ButtonStyle::Subtle)
+                            .tooltip(Tooltip::text("Open in editor"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_frame(StackFrame { name: frame.name.clone(), line: frame.line }, window, cx)
+                            })),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+}
+
+impl EventEmitter<PanelEvent> for TestsPanel {}
+
+impl Focusable for TestsPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for TestsPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_run = self.current_run().is_some_and(|run| run.state != RunState::Running);
+        let has_failures = self.current_run().is_some_and(|run| run.state != RunState::Running && !failed_selection(&run.results).is_empty());
+        let can_stop = self.can_stop();
+        let button = |id: &'static str, icon: IconName, tip: &'static str, enabled: bool| {
+            IconButton::new(id, icon).icon_size(IconSize::Small).disabled(!enabled).tooltip(Tooltip::text(tip))
+        };
+        let toolbar = v_flex()
+            .w_8()
+            .items_center()
+            .py_1()
+            .gap_1()
+            .border_r_1()
+            .border_color(cx.theme().colors().border)
+            .child(button("sf-tests-rerun", IconName::PlayFilled, "Rerun", has_run).on_click(cx.listener(|this, _, window, cx| this.rerun(window, cx))))
+            .child(button("sf-tests-rerun-failed", IconName::RotateCw, "Rerun failed", has_failures).on_click(cx.listener(|this, _, window, cx| this.rerun_failed(window, cx))))
+            .child(button("sf-tests-stop", IconName::Stop, "Stop", can_stop).on_click(cx.listener(|this, _, _, cx| this.stop(cx))))
+            .child(button("sf-tests-clear", IconName::Trash, "Clear", !self.runs.iter().any(|run| run.state == RunState::Running) && !self.runs.is_empty()).on_click(cx.listener(|this, _, _, cx| {
+                this.runs.clear();
+                this.selected = None;
+                this.collapsed.clear();
+                cx.notify();
+            })));
+        let rows = self.rows();
+        let tree = if rows.is_empty() {
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .child(Label::new("No test runs").color(Color::Muted))
+                .into_any_element()
+        } else {
+            uniform_list(
+                "sf-tests-tree",
+                rows.len(),
+                cx.processor(move |this, range: Range<usize>, _, cx| {
+                    range.map(|position| this.row(&rows[position], position, cx)).collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.scroll)
+            .size_full()
+            .into_any_element()
+        };
+        let detail = v_flex().size_full().children(self.details(cx)).child(div().flex_1().min_h_0().child(self.log.clone()));
+        h_flex()
+            .size_full()
+            .items_stretch()
+            .key_context("Tests")
+            .track_focus(&self.focus_handle)
+            .bg(cx.theme().colors().panel_background)
+            .child(toolbar)
+            .child(v_flex().flex_1().min_w_0().child(splitter(
+                "tests-split",
+                self.split,
+                false,
+                tree,
+                detail,
+                |this: &mut Self, ratio| this.split = ratio,
+                cx,
+            )))
+    }
+}
+
+impl Panel for TestsPanel {
+    fn persistent_name() -> &'static str {
+        "TestsPanel"
+    }
+
+    fn panel_key() -> &'static str {
+        "TestsPanel"
+    }
+
+    fn position(&self, _: &Window, _: &App) -> DockPosition {
+        DockPosition::Bottom
+    }
+
+    fn position_is_valid(&self, position: DockPosition) -> bool {
+        position == DockPosition::Bottom
+    }
+
+    fn set_position(&mut self, _: DockPosition, _: &mut Window, _: &mut Context<Self>) {}
+
+    fn default_size(&self, _: &Window, _: &App) -> Pixels {
+        px(320.)
+    }
+
+    fn icon(&self, _: &Window, _: &App) -> Option<IconName> {
+        Some(IconName::TodoComplete)
+    }
+
+    fn icon_tooltip(&self, _: &Window, _: &App) -> Option<&'static str> {
+        Some("Tests")
+    }
+
+    fn toggle_action(&self) -> Box<dyn Action> {
+        Box::new(ToggleTests)
+    }
+
+    fn activation_priority(&self) -> u32 {
+        24
+    }
+
+    fn activation_focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}

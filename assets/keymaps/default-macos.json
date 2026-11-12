@@ -1825,6 +1825,7 @@
       "ctrl-alt-shift-d": "salesforce::DeployContext",
       "ctrl-alt-shift-r": "salesforce::RetrieveContext",
       "ctrl-alt-shift-m": "salesforce::DeployModified",
+      "ctrl-alt-shift-t": "salesforce::RunTestsContext",
     },
   },
   {

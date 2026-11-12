@@ -304,8 +304,12 @@ pub fn deploy_context_menu(
                 .action("Copy and Trim", Box::new(CopyAndTrim))
                 .action("Paste", Box::new(Paste))
                 .when_some(salesforce_path, |builder, path| {
+                    let is_apex_class = path.ends_with(".cls");
                     builder.separator().submenu("Salesforce", move |menu, _, _| {
-                        menu.action("Compare with Server", Box::new(zed_actions::salesforce::CompareContext))
+                        menu.when(is_apex_class, |menu| {
+                            menu.action("Run Tests", Box::new(zed_actions::salesforce::RunTestsContext))
+                        })
+                        .action("Compare with Server", Box::new(zed_actions::salesforce::CompareContext))
                             .action("Deploy to Server", Box::new(zed_actions::salesforce::DeployContext))
                             .action("Retrieve from Server", Box::new(zed_actions::salesforce::RetrieveContext))
                             .action("Open in Org", Box::new(zed_actions::salesforce::OpenInOrg { path: path.clone() }))

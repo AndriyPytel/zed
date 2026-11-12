@@ -78,11 +78,11 @@ StartDate, CreatedDate, ExpirationDate, DebugLevelId FROM TraceFlag ORDER BY Exp
 const USERS_QUERY: &str =
     "SELECT Id, Name, Username FROM User WHERE IsActive = true ORDER BY Name LIMIT 2000";
 
-fn text(value: &Value) -> String {
+pub(crate) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
 }
 
-fn records(result: &Value) -> &[Value] {
+pub(crate) fn records(result: &Value) -> &[Value] {
     result["records"].as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
@@ -139,7 +139,7 @@ pub fn parse_users(result: &Value) -> Vec<UserRecord> {
         .collect()
 }
 
-async fn query(soql: &str, tooling: bool, username: &str, cwd: &Path) -> Result<Value> {
+pub(crate) async fn query(soql: &str, tooling: bool, username: &str, cwd: &Path) -> Result<Value> {
     let mut args = vec!["data", "query", "--query", soql, "--target-org", username];
     if tooling {
         args.push("--use-tooling-api");

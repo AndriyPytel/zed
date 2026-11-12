@@ -1,0 +1,6 @@
+{
+ "name": "INVALID_INPUT",
+ "message": "This class name's value is invalid: HealthCheckTest. Provide the name of an Apex class that has test methods.",
+ "exitCode": 1,
+ "context": "Test"
+}

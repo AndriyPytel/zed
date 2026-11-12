@@ -137,6 +137,8 @@ pub struct RunnableTasks {
     pub column: u32,
     // Values of all named captures, including those starting with '_'
     pub extra_variables: HashMap<String, String>,
+    // The `--tests` value (`Class` or `Class.method`) of an Apex test; the gutter menu runs it with the Salesforce test runner.
+    pub salesforce_tests: Option<String>,
     // Full range of the tagged region. We use it to determine which `extra_variables` to grab for context resolution in e.g. a modal.
     pub context_range: Range<BufferOffset>,
 }
@@ -279,6 +281,7 @@ impl Editor {
                                     offset,
                                     column: task_buffer_range.start.column,
                                     extra_variables: HashMap::default(),
+                                    salesforce_tests: None,
                                     context_range,
                                 })
                                 .templates
@@ -726,20 +729,32 @@ impl Editor {
         cx.spawn(async move |cx| {
             let mut runnable_rows = Vec::with_capacity(runnable_ranges.len());
             for (run_range, mut runnable) in runnable_ranges {
-                let Some(tasks) = cx
-                    .update(|_, cx| Self::templates_with_tags(&project, &mut runnable.runnable, cx))
+                let salesforce_tests = cx
+                    .update(|_, cx| {
+                        Self::salesforce_tests(&project, &snapshot, &run_range, &runnable.runnable, cx)
+                    })
                     .ok()
-                else {
-                    continue;
+                    .flatten();
+                let mut tasks = if salesforce_tests.is_some() {
+                    Vec::new()
+                } else {
+                    let Some(tasks) = cx
+                        .update(|_, cx| {
+                            Self::templates_with_tags(&project, &mut runnable.runnable, cx)
+                        })
+                        .ok()
+                    else {
+                        continue;
+                    };
+                    tasks.await
                 };
-                let mut tasks = tasks.await;
 
                 if prefer_lsp {
                     tasks.retain(|(task_kind, _)| {
                         !matches!(task_kind, TaskSourceKind::Language { .. })
                     });
                 }
-                if tasks.is_empty() {
+                if tasks.is_empty() && salesforce_tests.is_none() {
                     continue;
                 }
 
@@ -761,11 +776,33 @@ impl Editor {
                         context_range,
                         column: point.column,
                         extra_variables: runnable.extra_captures,
+                        salesforce_tests,
                     },
                 ));
             }
             runnable_rows
         })
+    }
+
+    fn salesforce_tests(
+        project: &Entity<Project>,
+        snapshot: &MultiBufferSnapshot,
+        run_range: &Range<Anchor>,
+        runnable: &Runnable,
+        cx: &App,
+    ) -> Option<String> {
+        let has_tag = |name: &str| runnable.tags.iter().any(|RunnableTag(tag)| tag == name);
+        let is_class = has_tag("apex-test-class");
+        if !is_class && !has_tag("apex-test") {
+            return None;
+        }
+        let buffer = project.read(cx).buffer_for_id(runnable.buffer, cx)?;
+        let class = buffer.read(cx).file()?.path().file_stem()?.to_string();
+        if is_class {
+            return Some(class);
+        }
+        let method: String = snapshot.text_for_range(run_range.clone()).collect();
+        Some(format!("{class}.{method}"))
     }
 
     fn templates_with_tags(

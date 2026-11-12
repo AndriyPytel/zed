@@ -35464,6 +35464,7 @@ async fn test_find_enclosing_node_with_task(cx: &mut TestAppContext) {
                 offset: snapshot.anchor_before(MultiBufferOffset(43)),
                 column: 0,
                 extra_variables: HashMap::default(),
+                salesforce_tests: None,
                 context_range: BufferOffset(43)..BufferOffset(85),
             },
         );
@@ -35476,6 +35477,7 @@ async fn test_find_enclosing_node_with_task(cx: &mut TestAppContext) {
                 offset: snapshot.anchor_before(MultiBufferOffset(86)),
                 column: 0,
                 extra_variables: HashMap::default(),
+                salesforce_tests: None,
                 context_range: BufferOffset(86)..BufferOffset(191),
             },
         );
@@ -35565,6 +35567,7 @@ async fn test_toggle_code_actions_build_tasks_context_error_notifies(cx: &mut Te
                 offset: snapshot.anchor_before(MultiBufferOffset(0)),
                 column: 0,
                 extra_variables: HashMap::default(),
+                salesforce_tests: None,
                 context_range: BufferOffset(0)..BufferOffset(0),
             },
         );
