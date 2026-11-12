@@ -1032,6 +1032,13 @@ pub mod salesforce {
         pub tests: Vec<String>,
     }
 
+    /// Watches the given Apex tests: saving an Apex file deploys it and reruns them.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct WatchTests {
+        pub tests: Vec<String>,
+    }
+
     /// Repeats the previous Apex test run with the same org and flags.
     #[derive(Clone, PartialEq, Debug, Deserialize, JsonSchema, Action)]
     #[action(namespace = salesforce)]

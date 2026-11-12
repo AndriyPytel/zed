@@ -2,6 +2,7 @@ use super::{
     Outcome, ParsedRun, StackFrame, TestResult, abort_queue_items, assign_logs, failed_selection, fetch_logs,
     find_apex_file, resolve_org, selection_label, stack_frame, start_trace, stop_trace, test_run_id_from_message,
     run_config,
+    watch::Watcher,
     store::{self, HISTORY_LIMIT, SavedRun},
 };
 use crate::ToggleTests;
@@ -10,6 +11,7 @@ use crate::log_view::LogView;
 use crate::org::load_orgs;
 use crate::panel_kit::{splitter, working_directory};
 use crate::sf::{parse_envelope, run_sf, sf_path};
+use crate::transfer::{DeployOptions, Job, run_job};
 use chrono::{DateTime, Duration, Utc};
 use collections::{HashMap, HashSet};
 use editor::{Editor, SelectionEffects};
@@ -38,6 +40,7 @@ enum RunState {
     Finished,
     Stopped,
     Failed(String),
+    DeployFailed(String),
 }
 
 struct Run {
@@ -65,6 +68,7 @@ impl Run {
             RunState::Running => "Running…".to_string(),
             RunState::Stopped => "Stopped".to_string(),
             RunState::Failed(_) => "Failed to run".to_string(),
+            RunState::DeployFailed(_) => "Deploy failed".to_string(),
             RunState::Finished => {
                 let passed = self.results.iter().filter(|result| result.outcome.passed()).count();
                 format!("{passed}/{} passed", self.results.len())
@@ -112,6 +116,7 @@ pub struct TestsPanel {
     saved: Vec<SavedRun>,
     history: Vec<SavedRun>,
     last: Option<SavedRun>,
+    watcher: Option<Watcher>,
     selected: Option<Selected>,
     collapsed: HashSet<(usize, Option<String>)>,
     log: Entity<LogView>,
@@ -144,6 +149,7 @@ impl TestsPanel {
             saved: store::load_saved(&root).log_err().unwrap_or_default(),
             last: history.last().cloned(),
             history,
+            watcher: None,
             selected: None,
             collapsed: HashSet::default(),
             log: cx.new(|cx| LogView::new(window, cx)),
@@ -216,6 +222,7 @@ impl TestsPanel {
                         this.select(selected, window, cx);
                     }
                 }
+                this.deploy_next(window, cx);
                 cx.notify();
             })
             .log_err();
@@ -304,6 +311,93 @@ impl TestsPanel {
             .map_err(|error| error.to_string())?;
         let result = parse_envelope(&output.stdout, &String::from_utf8_lossy(&output.stderr)).map_err(|error| error.to_string())?;
         Ok(super::parse_run(&result))
+    }
+
+    pub fn watch(&mut self, run: SavedRun, cx: &mut Context<Self>) {
+        if run.tests.is_empty() {
+            self.toast("No Apex test classes to watch".to_string(), cx);
+            return;
+        }
+        self.toast(format!("Watching {}: saving an Apex file deploys it and reruns the tests", selection_label(&run.tests)), cx);
+        self.watcher = Some(Watcher::new(run));
+        cx.notify();
+    }
+
+    pub fn stop_watch(&mut self, cx: &mut Context<Self>) {
+        self.watcher = None;
+        cx.notify();
+    }
+
+    pub fn file_saved(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let root = working_directory(&self.project, cx);
+        let run_active = self.run_active();
+        let keys = self.watcher.as_mut().and_then(|watcher| watcher.save(&root, &path, run_active));
+        if let Some(keys) = keys {
+            self.deploy(keys, window, cx);
+        }
+    }
+
+    fn run_active(&self) -> bool {
+        self.runs.iter().any(|run| run.state == RunState::Running)
+    }
+
+    fn deploy_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let run_active = self.run_active();
+        if let Some(keys) = self.watcher.as_mut().and_then(|watcher| watcher.next(run_active)) {
+            self.deploy(keys, window, cx);
+        }
+    }
+
+    fn deploy(&mut self, keys: Vec<crate::scope::Key>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(config) = self.watcher.as_ref().map(|watcher| watcher.run.clone()) else {
+            return;
+        };
+        let cwd = working_directory(&self.project, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let deployed = {
+                let (cwd, org, config) = (cwd.clone(), config.org.clone(), config.clone());
+                cx.background_spawn(async move {
+                    let orgs = load_orgs(&cwd).await.map_err(|error| error.to_string())?;
+                    let username = resolve_org(&orgs, org.as_deref())?.username;
+                    let output = run_job(Job::Deploy { keys, options: DeployOptions::default(), username }, cwd).await;
+                    match output.summary {
+                        Some(summary) if summary.success => Ok(config),
+                        _ => Err(output.text),
+                    }
+                })
+                .await
+            };
+            this.update_in(cx, |this, window, cx| {
+                let Some(watcher) = this.watcher.as_mut() else {
+                    return;
+                };
+                let rerun = watcher.deployed(deployed.is_ok());
+                match deployed {
+                    Ok(config) if rerun => this.start_run(config, window, cx),
+                    Ok(_) => {}
+                    Err(message) => {
+                        let index = this.runs.len();
+                        this.runs.push(Run {
+                            config,
+                            state: RunState::DeployFailed(message),
+                            org: None,
+                            username: None,
+                            cwd,
+                            pid: None,
+                            stop_requested: false,
+                            test_run_id: None,
+                            results: Vec::new(),
+                            logs: HashMap::default(),
+                            task: None,
+                        });
+                        this.select(Selected::Run(index), window, cx);
+                        this.deploy_next(window, cx);
+                    }
+                }
+            })
+            .log_err();
+        })
+        .detach();
     }
 
     pub fn rerun(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -437,7 +531,7 @@ impl TestsPanel {
             _ => {
                 let (state, summary) = (run.state.clone(), run.summary());
                 self.log.update(cx, |log, cx| match state {
-                    RunState::Failed(message) => log.set_error(&message, window, cx),
+                    RunState::Failed(message) | RunState::DeployFailed(message) => log.set_error(&message, window, cx),
                     _ => log.set_message(&summary, window, cx),
                 });
             }
@@ -580,7 +674,7 @@ impl TestsPanel {
         let colors = cx.theme().colors();
         let header = |label: &'static str| Label::new(label).size(LabelSize::XSmall).color(Color::Muted);
         let saved_rows = self.saved.iter().enumerate().map(|(position, run)| {
-            let (start, edit, delete) = (run.clone(), run.clone(), run.name.clone());
+            let (start, edit, delete, watch) = (run.clone(), run.clone(), run.name.clone(), run.clone());
             h_flex()
                 .id(("sf-saved-run", position))
                 .h(px(26.))
@@ -591,6 +685,15 @@ impl TestsPanel {
                 .hover(|style| style.bg(colors.element_hover))
                 .on_click(cx.listener(move |this, _, window, cx| this.start_run(start.clone(), window, cx)))
                 .child(Label::new(run.name.clone()).single_line().flex_1())
+                .child(
+                    IconButton::new(("sf-saved-run-watch", position), IconName::Eye)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text("Watch"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.watch(watch.clone(), cx)
+                        })),
+                )
                 .child(
                     IconButton::new(("sf-saved-run-edit", position), IconName::Pencil)
                         .icon_size(IconSize::XSmall)
@@ -712,6 +815,7 @@ impl Render for TestsPanel {
             .child(button("sf-tests-rerun", IconName::PlayFilled, "Rerun", has_run).on_click(cx.listener(|this, _, window, cx| this.rerun(window, cx))))
             .child(button("sf-tests-rerun-failed", IconName::RotateCw, "Rerun failed", has_failures).on_click(cx.listener(|this, _, window, cx| this.rerun_failed(window, cx))))
             .child(button("sf-tests-stop", IconName::Stop, "Stop", can_stop).on_click(cx.listener(|this, _, _, cx| this.stop(cx))))
+            .child(button("sf-tests-stop-watch", IconName::Eye, "Stop Watch", self.watcher.is_some()).on_click(cx.listener(|this, _, _, cx| this.stop_watch(cx))))
             .child(button("sf-tests-clear", IconName::Trash, "Clear", !self.runs.iter().any(|run| run.state == RunState::Running) && !self.runs.is_empty()).on_click(cx.listener(|this, _, _, cx| {
                 this.runs.clear();
                 this.selected = None;
