@@ -1,3 +1,4 @@
+mod apex_replay;
 mod codelldb;
 mod gdb;
 mod go;
@@ -9,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
+use apex_replay::ApexReplayDebugAdapter;
 use async_trait::async_trait;
 use codelldb::CodeLldbDebugAdapter;
 use dap::{
@@ -33,6 +35,7 @@ pub fn init(cx: &mut App) {
         registry.add_adapter(Arc::from(JsDebugAdapter::default()));
         registry.add_adapter(Arc::from(GoDebugAdapter::default()));
         registry.add_adapter(Arc::from(GdbDebugAdapter));
+        registry.add_adapter(Arc::from(ApexReplayDebugAdapter));
 
         #[cfg(any(test, feature = "test-support"))]
         {

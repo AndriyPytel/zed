@@ -1920,16 +1920,25 @@ impl CodeActionContents {
                     tests: tests.clone(),
                     coverage: false,
                     profile: false,
+                    debug: false,
                 },
                 CodeActionsItem::SalesforceTests {
                     tests: tests.clone(),
                     coverage: true,
                     profile: false,
+                    debug: false,
                 },
                 CodeActionsItem::SalesforceTests {
                     tests: tests.clone(),
                     coverage: false,
                     profile: true,
+                    debug: false,
+                },
+                CodeActionsItem::SalesforceTests {
+                    tests: tests.clone(),
+                    coverage: false,
+                    profile: false,
+                    debug: true,
                 },
                 CodeActionsItem::SalesforceModifyRun {
                     tests: tests.clone(),
@@ -1980,6 +1989,7 @@ pub enum CodeActionsItem {
         tests: String,
         coverage: bool,
         profile: bool,
+        debug: bool,
     },
     SalesforceModifyRun {
         tests: String,
@@ -1996,8 +2006,8 @@ impl CodeActionsItem {
             Self::CodeAction { action, .. } => action.lsp_action.title().to_owned(),
             Self::Task(_, task) => task.resolved_label.clone(),
             Self::DebugScenario(scenario) => scenario.label.to_string(),
-            Self::SalesforceTests { coverage, profile, .. } => {
-                salesforce_tests_label(*coverage, *profile).to_string()
+            Self::SalesforceTests { coverage, profile, debug, .. } => {
+                salesforce_tests_label(*coverage, *profile, *debug).to_string()
             }
             Self::SalesforceModifyRun { .. } => SALESFORCE_MODIFY_RUN_LABEL.to_string(),
             Self::SalesforceWatch { .. } => SALESFORCE_WATCH_LABEL.to_string(),
@@ -2010,8 +2020,8 @@ impl CodeActionsItem {
             Self::CodeAction { action, .. } => action.lsp_action.title().replace("\n", ""),
             Self::Task(_, task) => task.resolved_label.replace("\n", ""),
             Self::DebugScenario(scenario) => format!("debug: {}", scenario.label),
-            Self::SalesforceTests { coverage, profile, .. } => {
-                salesforce_tests_label(*coverage, *profile).to_string()
+            Self::SalesforceTests { coverage, profile, debug, .. } => {
+                salesforce_tests_label(*coverage, *profile, *debug).to_string()
             }
             Self::SalesforceModifyRun { .. } => SALESFORCE_MODIFY_RUN_LABEL.to_string(),
             Self::SalesforceWatch { .. } => SALESFORCE_WATCH_LABEL.to_string(),
@@ -2024,11 +2034,12 @@ const SALESFORCE_MODIFY_RUN_LABEL: &str = "Modify Run Configuration…";
 const SALESFORCE_WATCH_LABEL: &str = "Watch";
 const SALESFORCE_RERUN_LAST_LABEL: &str = "Rerun last";
 
-fn salesforce_tests_label(coverage: bool, profile: bool) -> &'static str {
-    match (coverage, profile) {
-        (_, true) => "Profile",
-        (true, false) => "Run with Coverage",
-        (false, false) => "Run",
+fn salesforce_tests_label(coverage: bool, profile: bool, debug: bool) -> &'static str {
+    match (coverage, profile, debug) {
+        (_, _, true) => "Debug",
+        (_, true, _) => "Profile",
+        (true, false, false) => "Run with Coverage",
+        (false, false, false) => "Run",
     }
 }
 
@@ -2185,8 +2196,8 @@ impl CodeActionsMenu {
                     CodeActionsItem::DebugScenario(scenario) => {
                         format!("debug: {}", scenario.label).chars().count()
                     }
-                    CodeActionsItem::SalesforceTests { coverage, profile, .. } => {
-                        salesforce_tests_label(*coverage, *profile).chars().count()
+                    CodeActionsItem::SalesforceTests { coverage, profile, debug, .. } => {
+                        salesforce_tests_label(*coverage, *profile, *debug).chars().count()
                     }
                     CodeActionsItem::SalesforceModifyRun { .. } => {
                         SALESFORCE_MODIFY_RUN_LABEL.chars().count()

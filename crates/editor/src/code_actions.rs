@@ -285,12 +285,14 @@ impl Editor {
                 tests,
                 coverage,
                 profile,
+                debug,
             } => {
                 window.dispatch_action(
                     Box::new(zed_actions::salesforce::RunTests {
                         tests: vec![tests],
                         coverage,
                         profile,
+                        debug,
                     }),
                     cx,
                 );
