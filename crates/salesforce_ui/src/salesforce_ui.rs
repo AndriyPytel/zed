@@ -144,6 +144,12 @@ pub fn init(cx: &mut App) {
             let paths: Vec<PathBuf> = action.paths.iter().map(PathBuf::from).collect();
             apex_tests::start(workspace, apex_tests::tests_from_paths(&paths), false, window, cx);
         });
+        workspace.register_action(|workspace, action: &zed_actions::salesforce::ModifyRunConfiguration, window, cx| {
+            apex_tests::modify_run_configuration(workspace, action.tests.clone(), window, cx);
+        });
+        workspace.register_action(|workspace, _: &zed_actions::salesforce::RerunLastTests, window, cx| {
+            apex_tests::rerun_last(workspace, window, cx);
+        });
         workspace.register_action(|workspace, _: &zed_actions::salesforce::RunTestsContext, window, cx| {
             apex_tests::start_at_cursor(workspace, window, cx);
         });

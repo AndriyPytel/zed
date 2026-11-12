@@ -1881,7 +1881,7 @@ impl CodeActionContents {
     fn len(&self) -> usize {
         let tasks_len = self.tasks.as_ref().map_or(0, |tasks| tasks.templates.len());
         let code_actions_len = self.actions.as_ref().map_or(0, |actions| actions.len());
-        let salesforce_len = if self.salesforce_tests.is_some() { 2 } else { 0 };
+        let salesforce_len = if self.salesforce_tests.is_some() { 4 } else { 0 };
         tasks_len + code_actions_len + self.debug_scenarios.len() + salesforce_len
     }
 
@@ -1915,10 +1915,20 @@ impl CodeActionContents {
 
     fn salesforce_items(&self) -> impl Iterator<Item = CodeActionsItem> + '_ {
         self.salesforce_tests.iter().flat_map(|tests| {
-            [false, true].map(|coverage| CodeActionsItem::SalesforceTests {
-                tests: tests.clone(),
-                coverage,
-            })
+            [
+                CodeActionsItem::SalesforceTests {
+                    tests: tests.clone(),
+                    coverage: false,
+                },
+                CodeActionsItem::SalesforceTests {
+                    tests: tests.clone(),
+                    coverage: true,
+                },
+                CodeActionsItem::SalesforceModifyRun {
+                    tests: tests.clone(),
+                },
+                CodeActionsItem::SalesforceRerunLast,
+            ]
         })
     }
 
@@ -1960,6 +1970,10 @@ pub enum CodeActionsItem {
         tests: String,
         coverage: bool,
     },
+    SalesforceModifyRun {
+        tests: String,
+    },
+    SalesforceRerunLast,
 }
 
 impl CodeActionsItem {
@@ -1969,6 +1983,8 @@ impl CodeActionsItem {
             Self::Task(_, task) => task.resolved_label.clone(),
             Self::DebugScenario(scenario) => scenario.label.to_string(),
             Self::SalesforceTests { coverage, .. } => salesforce_tests_label(*coverage).to_string(),
+            Self::SalesforceModifyRun { .. } => SALESFORCE_MODIFY_RUN_LABEL.to_string(),
+            Self::SalesforceRerunLast => SALESFORCE_RERUN_LAST_LABEL.to_string(),
         }
     }
 
@@ -1978,9 +1994,14 @@ impl CodeActionsItem {
             Self::Task(_, task) => task.resolved_label.replace("\n", ""),
             Self::DebugScenario(scenario) => format!("debug: {}", scenario.label),
             Self::SalesforceTests { coverage, .. } => salesforce_tests_label(*coverage).to_string(),
+            Self::SalesforceModifyRun { .. } => SALESFORCE_MODIFY_RUN_LABEL.to_string(),
+            Self::SalesforceRerunLast => SALESFORCE_RERUN_LAST_LABEL.to_string(),
         }
     }
 }
+
+const SALESFORCE_MODIFY_RUN_LABEL: &str = "Modify Run Configuration…";
+const SALESFORCE_RERUN_LAST_LABEL: &str = "Rerun last";
 
 fn salesforce_tests_label(coverage: bool) -> &'static str {
     if coverage { "Run with Coverage" } else { "Run" }
@@ -2140,7 +2161,13 @@ impl CodeActionsMenu {
                         format!("debug: {}", scenario.label).chars().count()
                     }
                     CodeActionsItem::SalesforceTests { coverage, .. } => {
-                        salesforce_tests_label(*coverage).len()
+                        salesforce_tests_label(*coverage).chars().count()
+                    }
+                    CodeActionsItem::SalesforceModifyRun { .. } => {
+                        SALESFORCE_MODIFY_RUN_LABEL.chars().count()
+                    }
+                    CodeActionsItem::SalesforceRerunLast => {
+                        SALESFORCE_RERUN_LAST_LABEL.chars().count()
                     }
                 })
                 .map(|(ix, _)| ix),

@@ -1,6 +1,8 @@
 use super::{
     Outcome, ParsedRun, StackFrame, TestResult, abort_queue_items, assign_logs, failed_selection, fetch_logs,
-    find_apex_file, run_args, selection_label, stack_frame, start_trace, stop_trace, test_run_id_from_message,
+    find_apex_file, resolve_org, selection_label, stack_frame, start_trace, stop_trace, test_run_id_from_message,
+    run_config,
+    store::{self, HISTORY_LIMIT, SavedRun},
 };
 use crate::ToggleTests;
 use crate::log_analyzer::parse_log_body;
@@ -39,8 +41,7 @@ enum RunState {
 }
 
 struct Run {
-    tests: Vec<String>,
-    coverage: bool,
+    config: SavedRun,
     state: RunState,
     org: Option<String>,
     username: Option<String>,
@@ -55,8 +56,8 @@ struct Run {
 
 impl Run {
     fn title(&self) -> String {
-        let label = selection_label(&self.tests);
-        if self.coverage { format!("{label} (coverage)") } else { label }
+        let label = if self.config.is_ad_hoc() { selection_label(&self.config.tests) } else { self.config.name.clone() };
+        if self.config.coverage { format!("{label} (coverage)") } else { label }
     }
 
     fn summary(&self) -> String {
@@ -108,6 +109,9 @@ pub struct TestsPanel {
     workspace: WeakEntity<Workspace>,
     project: Entity<Project>,
     runs: Vec<Run>,
+    saved: Vec<SavedRun>,
+    history: Vec<SavedRun>,
+    last: Option<SavedRun>,
     selected: Option<Selected>,
     collapsed: HashSet<(usize, Option<String>)>,
     log: Entity<LogView>,
@@ -131,10 +135,15 @@ impl TestsPanel {
     }
 
     fn new(workspace: &Workspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let root = working_directory(workspace.project(), cx);
+        let history = store::load_history(&root);
         Self {
             workspace: workspace.weak_handle(),
             project: workspace.project().clone(),
             runs: Vec::new(),
+            saved: store::load_saved(&root).log_err().unwrap_or_default(),
+            last: history.last().cloned(),
+            history,
             selected: None,
             collapsed: HashSet::default(),
             log: cx.new(|cx| LogView::new(window, cx)),
@@ -153,16 +162,25 @@ impl TestsPanel {
             .log_err();
     }
 
+    pub fn reload_saved(&mut self, cx: &mut Context<Self>) {
+        let root = working_directory(&self.project, cx);
+        self.saved = store::load_saved(&root).log_err().unwrap_or_default();
+        cx.notify();
+    }
+
     pub fn start(&mut self, tests: Vec<String>, coverage: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if tests.is_empty() {
+        self.start_run(SavedRun::ad_hoc(tests, coverage), window, cx);
+    }
+
+    pub fn start_run(&mut self, config: SavedRun, window: &mut Window, cx: &mut Context<Self>) {
+        if config.tests.is_empty() {
             self.toast("No Apex test classes in the selection".to_string(), cx);
             return;
         }
         let index = self.runs.len();
         let cwd = working_directory(&self.project, cx);
         self.runs.push(Run {
-            tests: tests.clone(),
-            coverage,
+            config: config.clone(),
             state: RunState::Running,
             org: None,
             username: None,
@@ -176,7 +194,7 @@ impl TestsPanel {
         });
         self.select(Selected::Run(index), window, cx);
         let task = cx.spawn_in(window, async move |this, cx| {
-            let outcome = Self::execute(&this, index, &tests, coverage, &cwd, cx).await;
+            let outcome = Self::execute(&this, index, &config, &cwd, cx).await;
             this.update_in(cx, |this, window, cx| {
                 let run = &mut this.runs[index];
                 run.pid = None;
@@ -208,8 +226,7 @@ impl TestsPanel {
     async fn execute(
         this: &WeakEntity<Self>,
         index: usize,
-        tests: &[String],
-        coverage: bool,
+        config: &SavedRun,
         cwd: &PathBuf,
         cx: &mut AsyncWindowContext,
     ) -> Result<ParsedRun, String> {
@@ -217,14 +234,13 @@ impl TestsPanel {
             let cwd = cwd.clone();
             cx.background_spawn(async move { load_orgs(&cwd).await }).await.map_err(|error| error.to_string())?
         };
-        let org = orgs
-            .default
-            .and_then(|default| orgs.orgs.get(default).cloned())
-            .ok_or("No default org: run `sf config set target-org`")?;
+        let org = resolve_org(&orgs, config.org.as_deref())?;
         this.update(cx, |this, cx| {
+            let label = org.alias.clone().unwrap_or_else(|| org.username.clone());
             let run = &mut this.runs[index];
-            run.org = Some(org.alias.clone().unwrap_or_else(|| org.username.clone()));
+            run.org = Some(label.clone());
             run.username = Some(org.username.clone());
+            this.record_history(SavedRun { org: Some(label), ..config.clone() }, cx);
             cx.notify();
         })
         .log_err();
@@ -233,7 +249,7 @@ impl TestsPanel {
             let (cwd, username) = (cwd.clone(), org.username.clone());
             cx.background_spawn(async move { start_trace(&username, &cwd).await }).await.log_err().flatten()
         };
-        let result = Self::run_cli(this, index, tests, coverage, &org.username, cwd, cx).await;
+        let result = Self::run_cli(this, index, config, &org.username, cwd, cx).await;
         let mut parsed = match result {
             Ok(parsed) => parsed,
             Err(error) => {
@@ -261,14 +277,13 @@ impl TestsPanel {
     async fn run_cli(
         this: &WeakEntity<Self>,
         index: usize,
-        tests: &[String],
-        coverage: bool,
+        config: &SavedRun,
         username: &str,
         cwd: &PathBuf,
         cx: &mut AsyncWindowContext,
     ) -> Result<ParsedRun, String> {
         let child = new_command("sf")
-            .args(run_args(tests, coverage, username))
+            .args(config.args(username))
             .arg("--json")
             .env("PATH", sf_path())
             .current_dir(cwd)
@@ -295,16 +310,49 @@ impl TestsPanel {
         let Some(run) = self.current_run().filter(|run| run.state != RunState::Running) else {
             return;
         };
-        let (tests, coverage) = (run.tests.clone(), run.coverage);
-        self.start(tests, coverage, window, cx);
+        let config = run.config.clone();
+        self.start_run(config, window, cx);
+    }
+
+    pub fn rerun_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.last.clone() {
+            Some(config) => self.start_run(config, window, cx),
+            None => self.toast("No previous test run".to_string(), cx),
+        }
+    }
+
+    fn record_history(&mut self, entry: SavedRun, cx: &mut Context<Self>) {
+        let root = working_directory(&self.project, cx);
+        if let Some(history) = store::append_history(&root, entry.clone(), HISTORY_LIMIT).log_err() {
+            self.history = history;
+        }
+        self.last = Some(entry);
+    }
+
+    fn open_editor(&self, run: SavedRun, replacing: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace
+            .update(cx, |workspace, cx| run_config::open(workspace, run, replacing, window, cx))
+            .log_err();
+    }
+
+    fn delete_saved(&mut self, name: &str, cx: &mut Context<Self>) {
+        let root = working_directory(&self.project, cx);
+        self.saved.retain(|run| run.name != name);
+        if let Err(error) = store::save_saved(&root, &self.saved) {
+            self.toast(format!("Cannot delete the saved run: {error}"), cx);
+        }
+        cx.notify();
     }
 
     pub fn rerun_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(run) = self.current_run().filter(|run| run.state != RunState::Running) else {
             return;
         };
-        let (tests, coverage) = (failed_selection(&run.results), run.coverage);
-        self.start(tests, coverage, window, cx);
+        let config = SavedRun {
+            org: run.config.org.clone(),
+            ..SavedRun::ad_hoc(failed_selection(&run.results), run.config.coverage)
+        };
+        self.start_run(config, window, cx);
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -528,6 +576,83 @@ impl TestsPanel {
         }
     }
 
+    fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors();
+        let header = |label: &'static str| Label::new(label).size(LabelSize::XSmall).color(Color::Muted);
+        let saved_rows = self.saved.iter().enumerate().map(|(position, run)| {
+            let (start, edit, delete) = (run.clone(), run.clone(), run.name.clone());
+            h_flex()
+                .id(("sf-saved-run", position))
+                .h(px(26.))
+                .w_full()
+                .px_2()
+                .gap_1()
+                .items_center()
+                .hover(|style| style.bg(colors.element_hover))
+                .on_click(cx.listener(move |this, _, window, cx| this.start_run(start.clone(), window, cx)))
+                .child(Label::new(run.name.clone()).single_line().flex_1())
+                .child(
+                    IconButton::new(("sf-saved-run-edit", position), IconName::Pencil)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text("Modify Run Configuration…"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_editor(edit.clone(), Some(edit.name.clone()), window, cx)
+                        })),
+                )
+                .child(
+                    IconButton::new(("sf-saved-run-delete", position), IconName::Trash)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text("Delete"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.delete_saved(&delete, cx)
+                        })),
+                )
+        });
+        let history_rows = self.history.iter().enumerate().rev().map(|(position, entry)| {
+            let again = entry.clone();
+            let org = entry.org.clone().map(|org| format!("  {org}")).unwrap_or_default();
+            h_flex()
+                .id(("sf-test-history", position))
+                .h(px(26.))
+                .w_full()
+                .px_2()
+                .gap_1()
+                .items_center()
+                .hover(|style| style.bg(colors.element_hover))
+                .on_click(cx.listener(move |this, _, window, cx| this.start_run(again.clone(), window, cx)))
+                .child(Label::new(entry.name.clone()).single_line())
+                .child(Label::new(format!("{}{org}", selection_label(&entry.tests))).color(Color::Muted).size(LabelSize::Small).single_line())
+        });
+        v_flex()
+            .id("sf-tests-sidebar")
+            .w(px(220.))
+            .flex_none()
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(colors.border)
+            .child(
+                h_flex()
+                    .px_2()
+                    .justify_between()
+                    .items_center()
+                    .child(header("Saved runs"))
+                    .child(
+                        IconButton::new("sf-saved-run-new", IconName::Plus)
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::text("New saved run"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_editor(SavedRun::ad_hoc(Vec::new(), false), None, window, cx)
+                            })),
+                    ),
+            )
+            .children(saved_rows)
+            .child(div().px_2().child(header("History")))
+            .children(history_rows)
+            .into_any_element()
+    }
+
     fn details(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(Selected::Method(index, result_index)) = self.selected.clone() else {
             return None;
@@ -613,6 +738,7 @@ impl Render for TestsPanel {
             .size_full()
             .into_any_element()
         };
+        let sidebar = self.sidebar(cx);
         let detail = v_flex().size_full().children(self.details(cx)).child(div().flex_1().min_h_0().child(self.log.clone()));
         h_flex()
             .size_full()
@@ -621,6 +747,7 @@ impl Render for TestsPanel {
             .track_focus(&self.focus_handle)
             .bg(cx.theme().colors().panel_background)
             .child(toolbar)
+            .child(sidebar)
             .child(v_flex().flex_1().min_w_0().child(splitter(
                 "tests-split",
                 self.split,
