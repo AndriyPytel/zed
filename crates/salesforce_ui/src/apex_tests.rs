@@ -146,11 +146,13 @@ pub fn stack_frame(trace: &str) -> Option<StackFrame> {
     Some(StackFrame { name: name.split('.').next()?.to_string(), line })
 }
 
+/// The org writes test code units as `Class.method()`.
+pub fn code_unit_name(rest: &str) -> &str {
+    rest.rsplit('|').next().unwrap_or_default().trim_end_matches("()")
+}
+
 pub fn code_unit_names(log: &str) -> Vec<&str> {
-    log.lines()
-        .filter(|line| line.contains("|CODE_UNIT_STARTED|"))
-        .filter_map(|line| line.rsplit('|').next())
-        .collect()
+    log.lines().filter(|line| line.contains("|CODE_UNIT_STARTED|")).map(code_unit_name).collect()
 }
 
 /// Gives every result without a log the first log whose `CODE_UNIT_STARTED` names that test.
@@ -555,6 +557,15 @@ mod tests {
         let message = "The test run timed out. Run \"sf apex get test --test-run-id 707xx0000000001AAA\" to get results.";
         assert_eq!(test_run_id_from_message(message).as_deref(), Some("707xx0000000001AAA"));
         assert_eq!(test_run_id_from_message("no id here"), None);
+    }
+
+    #[test]
+    fn a_real_class_log_is_matched_to_every_method_of_the_class() {
+        let log = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/apex_test_real_class_run.log")).unwrap();
+        let mut results = parse_run(&fixture("apex_test_run_real_log")["result"]).results;
+        assert_eq!(results.len(), 3);
+        assign_logs(&mut results, &[("07L1".to_string(), log)]);
+        assert!(results.iter().all(|result| result.log_id.as_deref() == Some("07L1")));
     }
 
     #[test]

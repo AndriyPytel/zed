@@ -51,7 +51,7 @@ pub fn build_profile(results: &[TestResult], logs: &[(String, String)]) -> Profi
 
 fn method_line(name: &str, log_id: Option<&str>, logs: &[(String, String)]) -> Option<usize> {
     let (_, body) = logs.iter().find(|(id, _)| Some(id.as_str()) == log_id)?;
-    parse(body).iter().position(|line| line.event == "CODE_UNIT_STARTED" && line.rest.rsplit('|').next() == Some(name))
+    parse(body).iter().position(|line| line.event == "CODE_UNIT_STARTED" && super::code_unit_name(&line.rest) == name)
 }
 
 fn log_queries(log_id: &str, body: &str, results: &[TestResult]) -> Vec<ProfiledQuery> {
@@ -61,11 +61,11 @@ fn log_queries(log_id: &str, body: &str, results: &[TestResult]) -> Vec<Profiled
     let mut current: Option<&str> = None;
     let mut starts: Vec<(usize, Option<&str>)> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        let name = line.rest.rsplit('|').next().unwrap_or_default();
+        let name = super::code_unit_name(&line.rest);
         let is_test = results.iter().any(|result| result.full_name() == name);
         match line.event.as_str() {
             "CODE_UNIT_STARTED" if is_test => current = Some(name),
-            "CODE_UNIT_FINISHED" if current == Some(line.rest.as_str()) => current = None,
+            "CODE_UNIT_FINISHED" if current == Some(name) => current = None,
             "SOQL_EXECUTE_BEGIN" => starts.push((index, current)),
             _ => {}
         }
@@ -114,6 +114,21 @@ mod tests {
     fn profile() -> Profile {
         let results = [result("fastMethod", 7, "07L1"), result("slowMethod", 490, "07L1")];
         build_profile(&results, &[("07L1".to_string(), LOG.to_string())])
+    }
+
+    #[test]
+    fn a_real_class_log_profiles_its_methods_and_query() {
+        let log = include_str!("../../tests/fixtures/apex_test_real_class_run.log").to_string();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/apex_test_run_real_log.json");
+        let run: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut results = crate::apex_tests::parse_run(&run["result"]).results;
+        let logs = [("07L1".to_string(), log)];
+        crate::apex_tests::assign_logs(&mut results, &logs);
+        let profile = build_profile(&results, &logs);
+        assert!(profile.methods.iter().all(|method| method.line.is_some()));
+        assert_eq!(profile.queries.len(), 1);
+        assert_eq!(profile.queries[0].method, "ZedDemoLogTest.queriesAccounts");
+        assert_eq!(profile.queries[0].query, "SELECT Id FROM Account LIMIT 5");
     }
 
     #[test]

@@ -1,0 +1,73 @@
+{
+ "status": 100,
+ "result": {
+  "summary": {
+   "failRate": "33%",
+   "failing": 1,
+   "hostname": "https://example.my.salesforce.com",
+   "orgId": "00DWU00000uNsyj2AC",
+   "outcome": "Failed",
+   "passRate": "67%",
+   "passing": 2,
+   "skipped": 0,
+   "testRunId": "707WU00001Tb3sA",
+   "testStartTime": "2026-11-12T15:03:06.000Z",
+   "testsRan": 3,
+   "userId": "005WU00001AoBLNYA3",
+   "username": "dev@example.com",
+   "commandTime": "162 ms",
+   "testExecutionTime": "148 ms",
+   "testTotalTime": "148 ms"
+  },
+  "tests": [
+   {
+    "Id": "07MWU00000ErX9B2AV",
+    "QueueItemId": "709WU00000VXPozYAH",
+    "StackTrace": "Class.ZedDemoLogTest.failsOnPurpose: line 12, column 1",
+    "Message": "System.AssertException: Assertion Failed: expected failure: Expected: 1, Actual: 5",
+    "AsyncApexJobId": "707WU00001Tb3sAYAR",
+    "MethodName": "failsOnPurpose",
+    "Outcome": "Fail",
+    "ApexClass": {
+     "Id": "01pWU00000TXEKXYA5",
+     "Name": "ZedDemoLogTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 90,
+    "FullName": "ZedDemoLogTest.failsOnPurpose"
+   },
+   {
+    "Id": "07MWU00000ErX9C2AV",
+    "QueueItemId": "709WU00000VXPozYAH",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001Tb3sAYAR",
+    "MethodName": "innerHelperWorks",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TXEKXYA5",
+     "Name": "ZedDemoLogTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 12,
+    "FullName": "ZedDemoLogTest.innerHelperWorks"
+   },
+   {
+    "Id": "07MWU00000ErX9D2AV",
+    "QueueItemId": "709WU00000VXPozYAH",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001Tb3sAYAR",
+    "MethodName": "queriesAccounts",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TXEKXYA5",
+     "Name": "ZedDemoLogTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 46,
+    "FullName": "ZedDemoLogTest.queriesAccounts"
+   }
+  ]
+ }
+}
