@@ -10,7 +10,7 @@ use store::SavedRun;
 
 use crate::coverage;
 use crate::levels::{preset_levels, profile_levels};
-use crate::logging::{create_record, delete_record, level_record_values, query, records, text, update_record};
+use crate::logging::{TraceFlagRecord, create_record, delete_record, level_record_values, parse_flags, query, records, text, update_record};
 use crate::org::{Org, OrgList};
 use crate::sf::run_sf;
 use anyhow::{Result, anyhow};
@@ -52,6 +52,7 @@ impl Outcome {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TestResult {
+    pub namespace: Option<String>,
     pub class: String,
     pub method: String,
     pub outcome: Outcome,
@@ -63,7 +64,10 @@ pub struct TestResult {
 
 impl TestResult {
     pub fn full_name(&self) -> String {
-        format!("{}.{}", self.class, self.method)
+        match &self.namespace {
+            Some(namespace) => format!("{namespace}.{}.{}", self.class, self.method),
+            None => format!("{}.{}", self.class, self.method),
+        }
     }
 }
 
@@ -105,6 +109,7 @@ pub fn parse_run(result: &Value) -> ParsedRun {
         .into_iter()
         .flatten()
         .map(|test| TestResult {
+            namespace: field(field(test, "apexClass"), "namespacePrefix").as_str().filter(|prefix| !prefix.is_empty()).map(str::to_string),
             class: text(field(field(test, "apexClass"), "name")),
             method: text(field(test, "methodName")),
             outcome: Outcome::parse(field(test, "outcome").as_str().unwrap_or("Fail")),
@@ -409,21 +414,55 @@ pub async fn abort_queue_items(test_run_id: &str, username: &str, cwd: &Path) ->
     Ok(())
 }
 
-/// Creates a DEVELOPER_LOG trace flag for the run's user, or returns `None` when the user already has one, which is left alone.
-pub async fn start_trace(profiling: bool, username: &str, cwd: &Path) -> Result<Option<String>> {
+/// The run's DEVELOPER_LOG flag: created for the run, or the user's existing one, borrowed until the run ends.
+pub enum TraceFlag {
+    Created(String),
+    Reused(TraceFlagRecord),
+}
+
+impl TraceFlag {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Created(id) => id,
+            Self::Reused(saved) => &saved.id,
+        }
+    }
+}
+
+fn reuse_values(level_id: &str, expiration: DateTime<Utc>) -> String {
+    format!("DebugLevelId={level_id} ExpirationDate={}", crate::logging::format_time(expiration))
+}
+
+fn restore_values(saved: &TraceFlagRecord) -> String {
+    let mut values = format!("DebugLevelId={}", saved.debug_level_id);
+    for (field, time) in [("StartDate", saved.start), ("ExpirationDate", saved.expiration)] {
+        if let Some(time) = time {
+            values.push_str(&format!(" {field}={}", crate::logging::format_time(time)));
+        }
+    }
+    values
+}
+
+fn restore_failure(flag_id: &str, error: &anyhow::Error) -> String {
+    format!("Could not restore trace flag {flag_id}: {error}")
+}
+
+/// Points the user's DEVELOPER_LOG flag at the run's debug level for an hour; creates the flag when the user has none.
+pub async fn start_trace(profiling: bool, username: &str, cwd: &Path) -> Result<TraceFlag> {
     let (level_name, level_set) = if profiling { (PROFILE_LEVEL, profile_levels()) } else { (TRACE_LEVEL, preset_levels("Debug only")) };
     let users = query(&format!("SELECT Id FROM User WHERE Username = '{username}'"), false, username, cwd).await?;
     let user_id = records(&users).first().map(|user| text(&user["Id"])).ok_or_else(|| anyhow!("Cannot find the user {username}"))?;
-    let existing = query(
-        &format!("SELECT Id FROM TraceFlag WHERE TracedEntityId = '{user_id}' AND LogType = 'DEVELOPER_LOG'"),
-        true,
-        username,
-        cwd,
-    )
-    .await?;
-    if !records(&existing).is_empty() {
-        return Ok(None);
-    }
+    let existing = parse_flags(
+        &query(
+            &format!(
+                "SELECT Id, LogType, TracedEntityId, StartDate, ExpirationDate, DebugLevelId FROM TraceFlag WHERE TracedEntityId = '{user_id}' AND LogType = 'DEVELOPER_LOG'"
+            ),
+            true,
+            username,
+            cwd,
+        )
+        .await?,
+    );
     let levels = query(&format!("SELECT Id FROM DebugLevel WHERE DeveloperName = '{level_name}'"), true, username, cwd).await?;
     let level_id = match records(&levels).first() {
         Some(level) => text(&level["Id"]),
@@ -431,13 +470,29 @@ pub async fn start_trace(profiling: bool, username: &str, cwd: &Path) -> Result<
             create_record("DebugLevel", &level_record_values(level_name, &level_set), username, cwd).await?
         }
     };
-    let expiration = crate::logging::format_time(Utc::now() + Duration::hours(1));
-    let values = format!("TracedEntityId={user_id} LogType=DEVELOPER_LOG DebugLevelId={level_id} ExpirationDate={expiration}");
-    create_record("TraceFlag", &values, username, cwd).await.map(Some)
+    let expiration = Utc::now() + Duration::hours(1);
+    match existing.into_iter().next() {
+        Some(saved) => {
+            update_record("TraceFlag", &saved.id, &reuse_values(&level_id, expiration), username, cwd).await?;
+            Ok(TraceFlag::Reused(saved))
+        }
+        None => {
+            let values = format!(
+                "TracedEntityId={user_id} LogType=DEVELOPER_LOG DebugLevelId={level_id} ExpirationDate={}",
+                crate::logging::format_time(expiration)
+            );
+            create_record("TraceFlag", &values, username, cwd).await.map(TraceFlag::Created)
+        }
+    }
 }
 
-pub async fn stop_trace(flag_id: &str, username: &str, cwd: &Path) -> Result<()> {
-    delete_record("TraceFlag", flag_id, username, cwd).await
+/// Deletes a flag the run created, or restores the saved values of one it borrowed; the error names the flag.
+pub async fn stop_trace(flag: &TraceFlag, username: &str, cwd: &Path) -> Result<()> {
+    let outcome = match flag {
+        TraceFlag::Created(id) => delete_record("TraceFlag", id, username, cwd).await,
+        TraceFlag::Reused(saved) => update_record("TraceFlag", &saved.id, &restore_values(saved), username, cwd).await,
+    };
+    outcome.map_err(|error| anyhow!(restore_failure(flag.id(), &error)))
 }
 
 /// Fetches the logs written since `since`, for matching to methods by `CODE_UNIT_STARTED`.
@@ -536,6 +591,47 @@ mod tests {
         assert_eq!(run.results[0].outcome, Outcome::CompileFail);
         assert!(!run.results[0].outcome.passed());
         assert_eq!(stack_frame(run.results[0].stack_trace.as_deref().unwrap()), Some(StackFrame { name: "BrokenTest".into(), line: 3 }));
+    }
+
+    #[test]
+    fn namespaced_results_build_namespaced_rerun_selections() {
+        let run = parse_run(&fixture("apex_test_run_real_pass")["result"]);
+        let first = &run.results[0];
+        assert_eq!(first.namespace.as_deref(), Some("trlhdtips"));
+        assert_eq!(first.full_name(), "trlhdtips.tt_UtilControllerTest.testGetCurrentUser");
+        let args = run_args(&failed_selection(&[TestResult { outcome: Outcome::Fail, ..first.clone() }]), false, "u@x.org");
+        assert!(args.windows(2).any(|pair| pair == ["--tests", "trlhdtips.tt_UtilControllerTest.testGetCurrentUser"]));
+        let plain = parse_run(&fixture("apex_test_run_real_fail")["result"]);
+        assert_eq!(plain.results[0].namespace, None);
+        assert_eq!(plain.results[0].full_name(), format!("{}.{}", plain.results[0].class, plain.results[0].method));
+    }
+
+    fn expired_flag() -> crate::logging::TraceFlagRecord {
+        let listing = serde_json::json!({"records": [{
+            "Id": "7tf000000000001", "LogType": "DEVELOPER_LOG", "TracedEntityId": "005x",
+            "DebugLevelId": "7dl000000000009", "StartDate": "2026-01-01T10:00:00.000+0000",
+            "ExpirationDate": "2026-01-01T11:00:00.000+0000"
+        }]});
+        crate::logging::parse_flags(&listing).remove(0)
+    }
+
+    #[test]
+    fn a_reused_flag_is_pointed_at_our_level_and_restored_to_its_saved_values() {
+        let flag = expired_flag();
+        let expiration = Utc::now() + Duration::hours(1);
+        let reuse = reuse_values("7dl000000000001", expiration);
+        assert!(reuse.starts_with("DebugLevelId=7dl000000000001 ExpirationDate="));
+        assert!(!reuse.contains("StartDate"));
+        assert_eq!(
+            restore_values(&flag),
+            "DebugLevelId=7dl000000000009 StartDate=2026-01-01T10:00:00.000Z ExpirationDate=2026-01-01T11:00:00.000Z"
+        );
+    }
+
+    #[test]
+    fn a_failed_restore_names_the_flag() {
+        assert!(TraceFlag::Reused(expired_flag()).id() == "7tf000000000001");
+        assert!(restore_failure("7tf000000000001", &anyhow!("boom")).contains("7tf000000000001"));
     }
 
     #[test]
