@@ -795,6 +795,7 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
             salesforce_ui::LogAnalyzerPanel::load(workspace_handle.clone(), cx.clone());
         let deployments_panel =
             salesforce_ui::DeploymentsPanel::load(workspace_handle.clone(), cx.clone());
+        let tests_panel = salesforce_ui::TestsPanel::load(workspace_handle.clone(), cx.clone());
 
         async fn add_panel_when_ready(
             panel_task: impl Future<Output = anyhow::Result<Entity<impl workspace::Panel>>> + 'static,
@@ -822,6 +823,7 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
             add_panel_when_ready(soql_query_panel, workspace_handle.clone(), cx.clone()),
             add_panel_when_ready(log_analyzer_panel, workspace_handle.clone(), cx.clone()),
             add_panel_when_ready(deployments_panel, workspace_handle.clone(), cx.clone()),
+            add_panel_when_ready(tests_panel, workspace_handle.clone(), cx.clone()),
             initialize_agent_panel(workspace_handle.clone(), cx.clone()).map(|r| r.log_err()),
         );
 

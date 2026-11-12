@@ -1004,6 +1004,27 @@ pub mod salesforce {
     use schemars::JsonSchema;
     use serde::Deserialize;
 
+    /// Runs Apex tests: each entry is a class or `Class.method`.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct RunTests {
+        pub tests: Vec<String>,
+        pub coverage: bool,
+    }
+
+    /// Runs the Apex test classes in the given files and folders.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct RunTestsPaths {
+        pub paths: Vec<String>,
+    }
+
+    /// Runs the Apex test method or class under the cursor, or the selected project panel entries.
+    #[derive(Clone, PartialEq, Debug, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce)]
+    #[serde(deny_unknown_fields)]
+    pub struct RunTestsContext;
+
     /// Opens the Salesforce deployment scope for a file or folder.
     #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
     #[action(namespace = salesforce, no_json)]

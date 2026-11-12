@@ -1,4 +1,5 @@
 mod anonymous_apex;
+pub mod apex_tests;
 pub mod apex_soap;
 mod deployments;
 pub mod inventory;
@@ -25,6 +26,7 @@ pub mod soql_panel;
 pub mod transfer;
 
 pub use anonymous_apex::AnonymousApexPanel;
+pub use apex_tests::TestsPanel;
 pub use deployments::DeploymentsPanel;
 pub use log_analyzer::LogAnalyzerPanel;
 pub use status_item::SalesforceStatusItem;
@@ -55,6 +57,8 @@ actions!(
         ToggleLogAnalyzer,
         /// Toggles the Deployments panel.
         ToggleDeployments,
+        /// Toggles the Tests panel.
+        ToggleTests,
         /// Runs the query in the SOQL Query panel.
         RunSoqlQuery,
         /// Opens the deployment scope with the locally modified components checked.
@@ -129,6 +133,19 @@ pub fn init(cx: &mut App) {
         });
         workspace.register_action(|workspace, _: &ToggleDeployments, window, cx| {
             workspace.toggle_panel_focus::<DeploymentsPanel>(window, cx);
+        });
+        workspace.register_action(|workspace, _: &ToggleTests, window, cx| {
+            workspace.toggle_panel_focus::<TestsPanel>(window, cx);
+        });
+        workspace.register_action(|workspace, action: &zed_actions::salesforce::RunTests, window, cx| {
+            apex_tests::start(workspace, action.tests.clone(), action.coverage, window, cx);
+        });
+        workspace.register_action(|workspace, action: &zed_actions::salesforce::RunTestsPaths, window, cx| {
+            let paths: Vec<PathBuf> = action.paths.iter().map(PathBuf::from).collect();
+            apex_tests::start(workspace, apex_tests::tests_from_paths(&paths), false, window, cx);
+        });
+        workspace.register_action(|workspace, _: &zed_actions::salesforce::RunTestsContext, window, cx| {
+            apex_tests::start_at_cursor(workspace, window, cx);
         });
         register_transfer_actions(workspace);
     })

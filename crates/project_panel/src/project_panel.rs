@@ -1290,6 +1290,14 @@ impl ProjectPanel {
                                         },
                                     )
                                     .action(
+                                        "Run Tests",
+                                        Box::new(zed_actions::salesforce::RunTestsPaths {
+                                            paths: salesforce_paths
+                                                .clone()
+                                                .unwrap_or_else(|| vec![path.clone()]),
+                                        }),
+                                    )
+                                    .action(
                                         "Delete from Server…",
                                         Box::new(zed_actions::salesforce::DeletePath {
                                             path: path.clone(),
@@ -4093,6 +4101,18 @@ impl ProjectPanel {
         let paths = self.effective_absolute_paths(cx);
         if !paths.is_empty() {
             window.dispatch_action(Box::new(zed_actions::salesforce::DeployPaths { paths }), cx);
+        }
+    }
+
+    fn run_tests_context(
+        &mut self,
+        _: &zed_actions::salesforce::RunTestsContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = self.effective_absolute_paths(cx);
+        if !paths.is_empty() {
+            window.dispatch_action(Box::new(zed_actions::salesforce::RunTestsPaths { paths }), cx);
         }
     }
 
@@ -7898,6 +7918,7 @@ impl Render for ProjectPanel {
                 .on_action(cx.listener(Self::cancel))
                 .on_action(cx.listener(Self::deploy_context))
                 .on_action(cx.listener(Self::retrieve_context))
+                .on_action(cx.listener(Self::run_tests_context))
                 .on_action(cx.listener(Self::copy_path))
                 .on_action(cx.listener(Self::copy_relative_path))
                 .on_action(cx.listener(Self::open_file_permalink))

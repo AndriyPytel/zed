@@ -1,0 +1,46 @@
+{
+ "status": 0,
+ "result": {
+  "summary": {
+   "outcome": "Passed",
+   "testsRan": 1,
+   "passing": 1,
+   "failing": 0,
+   "skipped": 0,
+   "passRate": "",
+   "failRate": "",
+   "testStartTime": "Thu Nov 12, 2026 10:00 AM",
+   "testSetupTimeInMs": 0,
+   "testExecutionTime": "31 ms",
+   "testTotalTime": "31 ms",
+   "commandTime": "5 ms",
+   "hostname": "https://example.my.salesforce.com",
+   "orgId": "00D000000000001AAA",
+   "username": "dev@example.com",
+   "testRunId": "707000000000AAA",
+   "userId": "005000000000001AAA"
+  },
+  "tests": [
+   {
+    "id": "07McreatesAccount",
+    "queueItemId": "709createsAccount",
+    "stackTrace": null,
+    "message": null,
+    "asyncApexJobId": "707000000000AAA",
+    "methodName": "createsAccount",
+    "outcome": "Pass",
+    "apexLogId": "07L000000000001AAA",
+    "apexClass": {
+     "id": "01pAccountServiceTest",
+     "name": "AccountServiceTest",
+     "namespacePrefix": null,
+     "fullName": "AccountServiceTest"
+    },
+    "runTime": 12,
+    "testTimestamp": "2026-11-12T10:00:00.000+0000",
+    "fullName": "AccountServiceTest.createsAccount"
+   }
+  ]
+ },
+ "warnings": []
+}

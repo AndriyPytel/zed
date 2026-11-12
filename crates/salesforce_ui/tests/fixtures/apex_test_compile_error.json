@@ -1,0 +1,46 @@
+{
+ "status": 0,
+ "result": {
+  "summary": {
+   "outcome": "Failed",
+   "testsRan": 1,
+   "passing": 0,
+   "failing": 1,
+   "skipped": 0,
+   "passRate": "",
+   "failRate": "",
+   "testStartTime": "Thu Nov 12, 2026 10:00 AM",
+   "testSetupTimeInMs": 0,
+   "testExecutionTime": "31 ms",
+   "testTotalTime": "31 ms",
+   "commandTime": "5 ms",
+   "hostname": "https://example.my.salesforce.com",
+   "orgId": "00D000000000001AAA",
+   "username": "dev@example.com",
+   "testRunId": "707000000000AAA",
+   "userId": "005000000000001AAA"
+  },
+  "tests": [
+   {
+    "id": "07Manything",
+    "queueItemId": "709anything",
+    "stackTrace": "Class.BrokenTest: line 3, column 9",
+    "message": "Variable does not exist: missing",
+    "asyncApexJobId": "707000000000AAA",
+    "methodName": "anything",
+    "outcome": "CompileFail",
+    "apexLogId": null,
+    "apexClass": {
+     "id": "01pBrokenTest",
+     "name": "BrokenTest",
+     "namespacePrefix": null,
+     "fullName": "BrokenTest"
+    },
+    "runTime": 0,
+    "testTimestamp": "2026-11-12T10:00:00.000+0000",
+    "fullName": "BrokenTest.anything"
+   }
+  ]
+ },
+ "warnings": []
+}

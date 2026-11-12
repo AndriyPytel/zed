@@ -1,0 +1,509 @@
+mod panel;
+
+pub use panel::TestsPanel;
+
+use crate::levels::preset_levels;
+use crate::logging::{create_record, delete_record, level_record_values, query, records, text, update_record};
+use crate::sf::run_sf;
+use anyhow::{Result, anyhow};
+use editor::Editor;
+use gpui::{Context, Window};
+use multi_buffer::ToPoint as _;
+use workspace::{Toast, Workspace, notifications::NotificationId};
+use chrono::{DateTime, Duration, Utc};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+pub const WAIT_MINUTES: u32 = 30;
+const TRACE_LEVEL: &str = "Zed_Tests";
+const UNFINISHED: &str = "('Queued', 'Preparing', 'Processing', 'Holding')";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Pass,
+    Fail,
+    CompileFail,
+    Skip,
+}
+
+impl Outcome {
+    fn parse(value: &str) -> Self {
+        match value {
+            "Pass" => Self::Pass,
+            "CompileFail" => Self::CompileFail,
+            "Skip" => Self::Skip,
+            _ => Self::Fail,
+        }
+    }
+
+    pub fn passed(self) -> bool {
+        self == Self::Pass
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestResult {
+    pub class: String,
+    pub method: String,
+    pub outcome: Outcome,
+    pub run_time_ms: u64,
+    pub message: Option<String>,
+    pub stack_trace: Option<String>,
+    pub log_id: Option<String>,
+}
+
+impl TestResult {
+    pub fn full_name(&self) -> String {
+        format!("{}.{}", self.class, self.method)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParsedRun {
+    pub test_run_id: Option<String>,
+    pub results: Vec<TestResult>,
+}
+
+/// `sf apex run test --json --wait N` with classes and methods through `--tests`;
+/// `--synchronous` is not used because it accepts only one class.
+pub fn run_args(tests: &[String], coverage: bool, username: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["apex", "run", "test", "--wait"].map(String::from).into();
+    args.push(WAIT_MINUTES.to_string());
+    for test in tests {
+        args.push("--tests".into());
+        args.push(test.clone());
+    }
+    if coverage {
+        args.push("--code-coverage".into());
+    }
+    args.extend(["--target-org".into(), username.into()]);
+    args
+}
+
+pub fn parse_run(result: &Value) -> ParsedRun {
+    let results = result["tests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|test| TestResult {
+            class: text(&test["apexClass"]["name"]),
+            method: text(&test["methodName"]),
+            outcome: Outcome::parse(test["outcome"].as_str().unwrap_or("Fail")),
+            run_time_ms: test["runTime"].as_u64().unwrap_or(0),
+            message: test["message"].as_str().filter(|message| !message.is_empty()).map(str::to_string),
+            stack_trace: test["stackTrace"].as_str().filter(|trace| !trace.is_empty()).map(str::to_string),
+            log_id: test["apexLogId"].as_str().map(str::to_string),
+        })
+        .collect();
+    ParsedRun { test_run_id: result["summary"]["testRunId"].as_str().map(str::to_string), results }
+}
+
+pub fn failed_selection(results: &[TestResult]) -> Vec<String> {
+    results.iter().filter(|result| !result.outcome.passed()).map(TestResult::full_name).collect()
+}
+
+/// A timed-out wait ends with "... sf apex get test --test-run-id 707..."; the run is still queued in the org.
+pub fn test_run_id_from_message(message: &str) -> Option<String> {
+    let start = message.find("707")?;
+    let id: String = message[start..].chars().take_while(char::is_ascii_alphanumeric).collect();
+    (id.len() == 15 || id.len() == 18).then_some(id)
+}
+
+#[derive(Debug, PartialEq)]
+pub struct StackFrame {
+    pub name: String,
+    pub line: u32,
+}
+
+/// Parses `Class.Outer.method: line 14, column 1`. `name` is the outermost class, which names the file.
+pub fn stack_frame(trace: &str) -> Option<StackFrame> {
+    let (location, position) = trace.lines().next()?.split_once(": line ")?;
+    let line = position.split(',').next()?.trim().parse().ok()?;
+    let name = location.strip_prefix("Class.").or_else(|| location.strip_prefix("Trigger."))?;
+    Some(StackFrame { name: name.split('.').next()?.to_string(), line })
+}
+
+pub fn code_unit_names(log: &str) -> Vec<&str> {
+    log.lines()
+        .filter(|line| line.contains("|CODE_UNIT_STARTED|"))
+        .filter_map(|line| line.rsplit('|').next())
+        .collect()
+}
+
+/// Gives every result without a log the first log whose `CODE_UNIT_STARTED` names that test.
+pub fn assign_logs(results: &mut [TestResult], logs: &[(String, String)]) {
+    for result in results.iter_mut().filter(|result| result.log_id.is_none()) {
+        let name = result.full_name();
+        result.log_id = logs
+            .iter()
+            .find(|(_, body)| code_unit_names(body).contains(&name.as_str()))
+            .map(|(id, _)| id.clone());
+    }
+}
+
+pub fn is_test_source(source: &str) -> bool {
+    let source = source.to_lowercase();
+    source.contains("@istest") || source.contains("testmethod")
+}
+
+fn without_is_test(line: &str) -> Option<&str> {
+    let rest = line.trim_start();
+    let head = rest.get(..7)?;
+    if !head.eq_ignore_ascii_case("@istest") {
+        return None;
+    }
+    let rest = &rest[7..];
+    Some(match rest.trim_start().strip_prefix('(') {
+        Some(arguments) => arguments.split_once(')').map_or("", |(_, tail)| tail),
+        None => rest,
+    })
+}
+
+fn method_name(declaration: &str) -> Option<&str> {
+    if declaration.to_lowercase().contains(" class ") {
+        return None;
+    }
+    let before = declaration.split_once('(')?.0.trim_end();
+    let name = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next()?;
+    (!name.is_empty()).then_some(name)
+}
+
+/// The `Class.method` of the test method containing `row`, else the class when the file has tests.
+pub fn test_at_cursor(source: &str, stem: &str, row: usize) -> Option<String> {
+    if !is_test_source(source) {
+        return None;
+    }
+    let lines: Vec<&str> = source.lines().collect();
+    let mut annotated = false;
+    for (index, line) in lines.iter().enumerate() {
+        let lowered = line.to_lowercase();
+        let after_annotation = without_is_test(line);
+        let declaration = after_annotation.unwrap_or(line);
+        let is_test = annotated || after_annotation.is_some() || lowered.contains("testmethod");
+        let trimmed = declaration.trim();
+        if trimmed.is_empty() || trimmed.starts_with('@') {
+            annotated |= after_annotation.is_some();
+            continue;
+        }
+        if is_test && let Some(name) = method_name(declaration) {
+            let mut depth = 0i32;
+            let mut opened = false;
+            let mut end = index;
+            'scan: for (offset, body) in lines[index..].iter().enumerate() {
+                for character in body.chars() {
+                    match character {
+                        '{' => {
+                            depth += 1;
+                            opened = true;
+                        }
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    if opened && depth == 0 {
+                        end = index + offset;
+                        break 'scan;
+                    }
+                }
+            }
+            if (index..=end).contains(&row) {
+                return Some(format!("{stem}.{name}"));
+            }
+        }
+        annotated = false;
+    }
+    Some(stem.to_string())
+}
+
+fn collect_test_classes(path: &Path, tests: &mut Vec<String>) {
+    if path.is_dir() {
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
+        };
+        let mut children: Vec<PathBuf> = entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect();
+        children.sort();
+        for child in children {
+            collect_test_classes(&child, tests);
+        }
+    } else if path.extension().is_some_and(|extension| extension == "cls")
+        && std::fs::read_to_string(path).is_ok_and(|source| is_test_source(&source))
+        && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
+        && !tests.iter().any(|test| test == stem)
+    {
+        tests.push(stem.to_string());
+    }
+}
+
+pub fn start(workspace: &mut Workspace, tests: Vec<String>, coverage: bool, window: &mut Window, cx: &mut Context<Workspace>) {
+    let Some(panel) = workspace.panel::<TestsPanel>(cx) else {
+        return;
+    };
+    workspace.focus_panel::<TestsPanel>(window, cx);
+    panel.update(cx, |panel, cx| panel.start(tests, coverage, window, cx));
+}
+
+/// Runs the test method or class under the cursor of the active Apex file.
+pub fn start_at_cursor(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    let Some(editor) = workspace.active_item_as::<Editor>(cx) else {
+        return;
+    };
+    let target = editor.update(cx, |editor, cx| {
+        let buffer = editor.buffer().read(cx);
+        let path = buffer.as_singleton()?.read(cx).file()?.as_local()?.abs_path(cx);
+        let stem = path.extension().is_some_and(|extension| extension == "cls").then(|| path.file_stem()?.to_str().map(str::to_string)).flatten()?;
+        let snapshot = buffer.snapshot(cx);
+        let row = editor.selections.newest_anchor().head().to_point(&snapshot).row as usize;
+        test_at_cursor(&snapshot.text(), &stem, row)
+    });
+    match target {
+        Some(tests) => start(workspace, vec![tests], false, window, cx),
+        None => workspace.show_toast(
+            Toast::new(NotificationId::unique::<TestsToast>(), "No Apex test under the cursor".to_string()),
+            cx,
+        ),
+    }
+}
+
+struct TestsToast;
+
+/// Finds `Name.cls` or `Name.trigger` under the project's package directories.
+pub fn find_apex_file(root: &Path, name: &str) -> Option<PathBuf> {
+    fn search(dir: &Path, names: &[String]) -> Option<PathBuf> {
+        let mut children: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect();
+        children.sort();
+        children.iter().find_map(|child| {
+            if child.is_dir() {
+                search(child, names)
+            } else {
+                let file = child.file_name()?.to_str()?;
+                names.iter().any(|name| name == file).then(|| child.clone())
+            }
+        })
+    }
+    let names = [format!("{name}.cls"), format!("{name}.trigger")];
+    crate::inventory::package_dirs(root).ok()?.iter().find_map(|dir| search(&root.join(dir), &names))
+}
+
+pub fn tests_from_paths(paths: &[PathBuf]) -> Vec<String> {
+    let mut tests = Vec::new();
+    for path in paths {
+        collect_test_classes(path, &mut tests);
+    }
+    tests
+}
+
+pub fn selection_label(tests: &[String]) -> String {
+    match tests {
+        [] => "No tests".to_string(),
+        [one] => one.clone(),
+        [first, rest @ ..] => format!("{first} +{}", rest.len()),
+    }
+}
+
+pub fn abort_query(test_run_id: &str) -> String {
+    format!("SELECT Id FROM ApexTestQueueItem WHERE ParentJobId = '{test_run_id}' AND Status IN {UNFINISHED}")
+}
+
+/// The CLI aborts a run on SIGINT itself; this is the same update for a run whose process has already ended.
+pub async fn abort_queue_items(test_run_id: &str, username: &str, cwd: &Path) -> Result<()> {
+    let items = query(&abort_query(test_run_id), true, username, cwd).await?;
+    for item in records(&items) {
+        update_record("ApexTestQueueItem", &text(&item["Id"]), "Status=Aborted", username, cwd).await?;
+    }
+    Ok(())
+}
+
+/// Creates a DEVELOPER_LOG trace flag for the run's user, or returns `None` when the user already has one, which is left alone.
+pub async fn start_trace(username: &str, cwd: &Path) -> Result<Option<String>> {
+    let users = query(&format!("SELECT Id FROM User WHERE Username = '{username}'"), false, username, cwd).await?;
+    let user_id = records(&users).first().map(|user| text(&user["Id"])).ok_or_else(|| anyhow!("Cannot find the user {username}"))?;
+    let existing = query(
+        &format!("SELECT Id FROM TraceFlag WHERE TracedEntityId = '{user_id}' AND LogType = 'DEVELOPER_LOG'"),
+        true,
+        username,
+        cwd,
+    )
+    .await?;
+    if !records(&existing).is_empty() {
+        return Ok(None);
+    }
+    let levels = query(&format!("SELECT Id FROM DebugLevel WHERE DeveloperName = '{TRACE_LEVEL}'"), true, username, cwd).await?;
+    let level_id = match records(&levels).first() {
+        Some(level) => text(&level["Id"]),
+        None => {
+            create_record("DebugLevel", &level_record_values(TRACE_LEVEL, &preset_levels("Debug only")), username, cwd).await?
+        }
+    };
+    let expiration = crate::logging::format_time(Utc::now() + Duration::hours(1));
+    let values = format!("TracedEntityId={user_id} LogType=DEVELOPER_LOG DebugLevelId={level_id} ExpirationDate={expiration}");
+    create_record("TraceFlag", &values, username, cwd).await.map(Some)
+}
+
+pub async fn stop_trace(flag_id: &str, username: &str, cwd: &Path) -> Result<()> {
+    delete_record("TraceFlag", flag_id, username, cwd).await
+}
+
+/// Fetches the logs written since `since`, for matching to methods by `CODE_UNIT_STARTED`.
+pub async fn fetch_logs(since: DateTime<Utc>, username: &str, cwd: &Path) -> Result<Vec<(String, String)>> {
+    let soql = format!(
+        "SELECT Id FROM ApexLog WHERE StartTime >= {} ORDER BY StartTime",
+        crate::logging::format_time(since)
+    );
+    let listed = query(&soql, true, username, cwd).await?;
+    let mut logs = Vec::new();
+    for record in records(&listed) {
+        let id = text(&record["Id"]);
+        let body = run_sf(&["apex", "get", "log", "--log-id", &id, "--target-org", username], cwd).await?;
+        if let Some(body) = crate::log_analyzer::parse_log_body(&body) {
+            logs.push((id, body));
+        }
+    }
+    Ok(logs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.json"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn arguments_select_classes_and_methods() {
+        let tests = vec!["AccountTest".to_string(), "OrderTest.skipsClosed".to_string()];
+        assert_eq!(
+            run_args(&tests, false, "dev@x.com"),
+            [
+                "apex", "run", "test", "--wait", "30", "--tests", "AccountTest", "--tests",
+                "OrderTest.skipsClosed", "--target-org", "dev@x.com"
+            ]
+        );
+        assert!(run_args(&tests, true, "dev@x.com").contains(&"--code-coverage".to_string()));
+        assert!(!run_args(&tests, false, "dev@x.com").contains(&"--synchronous".to_string()));
+    }
+
+    #[test]
+    fn parses_a_passing_run() {
+        let run = parse_run(&fixture("apex_test_pass")["result"]);
+        assert_eq!(run.test_run_id.as_deref(), Some("707000000000AAA"));
+        assert_eq!(run.results.len(), 1);
+        assert_eq!(run.results[0].full_name(), "AccountServiceTest.createsAccount");
+        assert!(run.results[0].outcome.passed());
+        assert_eq!(run.results[0].run_time_ms, 12);
+        assert_eq!(run.results[0].log_id.as_deref(), Some("07L000000000001AAA"));
+    }
+
+    #[test]
+    fn parses_failures_and_selects_them_for_rerun() {
+        let run = parse_run(&fixture("apex_test_fail")["result"]);
+        let failed = &run.results[1];
+        assert_eq!(failed.outcome, Outcome::Fail);
+        assert!(failed.message.as_deref().unwrap().starts_with("System.AssertException"));
+        assert_eq!(failed.stack_trace.as_deref(), Some("Class.AccountServiceTest.rejectsBlankName: line 14, column 1"));
+        assert_eq!(failed_selection(&run.results), ["AccountServiceTest.rejectsBlankName"]);
+        assert!(run.results[2].message.is_none());
+    }
+
+    #[test]
+    fn parses_a_compile_error() {
+        let run = parse_run(&fixture("apex_test_compile_error")["result"]);
+        assert_eq!(run.results[0].outcome, Outcome::CompileFail);
+        assert!(!run.results[0].outcome.passed());
+        assert_eq!(stack_frame(run.results[0].stack_trace.as_deref().unwrap()), Some(StackFrame { name: "BrokenTest".into(), line: 3 }));
+    }
+
+    #[test]
+    fn invalid_class_is_a_cli_error_envelope() {
+        let envelope = fixture("apex_test_invalid_class");
+        let error = crate::sf::parse_envelope(envelope.to_string().as_bytes(), "").unwrap_err();
+        assert!(error.to_string().contains("HealthCheckTest"));
+    }
+
+    #[test]
+    fn stack_frames_name_the_outer_class_file() {
+        assert_eq!(stack_frame("Class.Outer.Inner.run: line 7, column 2"), Some(StackFrame { name: "Outer".into(), line: 7 }));
+        assert_eq!(stack_frame("Trigger.AccountTrigger: line 3, column 1"), Some(StackFrame { name: "AccountTrigger".into(), line: 3 }));
+        assert_eq!(stack_frame("External entry point"), None);
+    }
+
+    #[test]
+    fn run_id_is_read_from_a_timeout_message() {
+        let message = "The test run timed out. Run \"sf apex get test --test-run-id 707xx0000000001AAA\" to get results.";
+        assert_eq!(test_run_id_from_message(message).as_deref(), Some("707xx0000000001AAA"));
+        assert_eq!(test_run_id_from_message("no id here"), None);
+    }
+
+    #[test]
+    fn logs_are_matched_to_methods_by_code_unit() {
+        let log = |name: &str| {
+            format!("10:00:00.0 (1)|EXECUTION_STARTED\n10:00:00.0 (2)|CODE_UNIT_STARTED|[EXTERNAL]|01p000000000001|{name}\n10:00:00.1 (3)|USER_DEBUG|x")
+        };
+        let mut results = parse_run(&fixture("apex_test_fail")["result"]).results;
+        results.iter_mut().for_each(|result| result.log_id = None);
+        let logs = vec![
+            ("07L1".to_string(), log("AccountServiceTest.rejectsBlankName")),
+            ("07L2".to_string(), log("AccountServiceTest.createsAccount")),
+        ];
+        assign_logs(&mut results, &logs);
+        assert_eq!(results[0].log_id.as_deref(), Some("07L2"));
+        assert_eq!(results[1].log_id.as_deref(), Some("07L1"));
+        assert_eq!(results[2].log_id, None);
+    }
+
+    const SOURCE: &str = "@isTest\nprivate class AccountServiceTest {\n    @isTest\n    static void createsAccount() {\n        insert new Account();\n    }\n\n    @IsTest(SeeAllData=true)\n    static void second() {\n        System.assert(true);\n    }\n\n    static testMethod void legacy() {\n    }\n\n    static void helper() {\n    }\n}\n";
+
+    #[test]
+    fn cursor_in_a_method_runs_that_method() {
+        assert_eq!(test_at_cursor(SOURCE, "AccountServiceTest", 4).as_deref(), Some("AccountServiceTest.createsAccount"));
+        assert_eq!(test_at_cursor(SOURCE, "AccountServiceTest", 8).as_deref(), Some("AccountServiceTest.second"));
+        assert_eq!(test_at_cursor(SOURCE, "AccountServiceTest", 9).as_deref(), Some("AccountServiceTest.second"));
+        assert_eq!(test_at_cursor(SOURCE, "AccountServiceTest", 12).as_deref(), Some("AccountServiceTest.legacy"));
+    }
+
+    #[test]
+    fn cursor_outside_a_test_method_runs_the_class() {
+        assert_eq!(test_at_cursor(SOURCE, "AccountServiceTest", 0).as_deref(), Some("AccountServiceTest"));
+        assert_eq!(test_at_cursor(SOURCE, "AccountServiceTest", 16).as_deref(), Some("AccountServiceTest"));
+        assert_eq!(test_at_cursor("public class Plain {\n}\n", "Plain", 0), None);
+    }
+
+    #[test]
+    fn paths_resolve_to_test_classes() {
+        let root = std::env::temp_dir().join(format!("zed16_paths_{}", std::process::id()));
+        let classes = root.join("classes");
+        std::fs::create_dir_all(&classes).unwrap();
+        std::fs::write(classes.join("AccountServiceTest.cls"), SOURCE).unwrap();
+        std::fs::write(classes.join("Plain.cls"), "public class Plain {}").unwrap();
+        std::fs::write(classes.join("Plain.cls-meta.xml"), "<x/>").unwrap();
+        assert_eq!(tests_from_paths(&[root.clone()]), ["AccountServiceTest"]);
+        assert_eq!(tests_from_paths(&[classes.join("AccountServiceTest.cls"), classes.join("Plain.cls")]), ["AccountServiceTest"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn apex_files_are_found_in_package_directories() {
+        let root = std::env::temp_dir().join(format!("zed16_find_{}", std::process::id()));
+        let classes = root.join("force-app/main/default/classes");
+        std::fs::create_dir_all(&classes).unwrap();
+        std::fs::write(root.join("sfdx-project.json"), r#"{"packageDirectories":[{"path":"force-app","default":true}]}"#).unwrap();
+        std::fs::write(classes.join("Thing.cls"), "public class Thing {}").unwrap();
+        assert_eq!(find_apex_file(&root, "Thing"), Some(classes.join("Thing.cls")));
+        assert_eq!(find_apex_file(&root, "Missing"), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn abort_query_targets_unfinished_items_of_the_run() {
+        let query = abort_query("707000000000AAA");
+        assert!(query.contains("ParentJobId = '707000000000AAA'"));
+        assert!(query.contains("'Processing'"));
+        assert!(!query.contains("'Completed'"));
+    }
+
+    #[test]
+    fn labels_summarize_a_selection() {
+        assert_eq!(selection_label(&["A".into()]), "A");
+        assert_eq!(selection_label(&["A".into(), "B".into(), "C".into()]), "A +2");
+    }
+}
