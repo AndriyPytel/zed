@@ -94,7 +94,7 @@ pub fn init(cx: &mut App) {
             return;
         };
         cx.subscribe_in(&cx.entity(), window, |editor, _, event: &EditorEvent, window, cx| {
-            if !matches!(event, EditorEvent::Saved) || SalesforceSettings::get_global(cx).deploy_on_save != DeployOnSave::File {
+            if !matches!(event, EditorEvent::Saved) {
                 return;
             }
             let Some(path) = editor.buffer().read(cx).as_singleton().and_then(|buffer| {
@@ -105,13 +105,19 @@ pub fn init(cx: &mut App) {
             if !zed_actions::salesforce::is_package_file(&path) {
                 return;
             }
+            let deploy = SalesforceSettings::get_global(cx).deploy_on_save == DeployOnSave::File;
             let Some(workspace) = editor.workspace() else {
                 return;
             };
             let workspace = workspace.downgrade();
             window.defer(cx, move |window, cx| {
                 workspace
-                    .update(cx, |workspace, cx| scope_modal::deploy_saved_file(workspace, path, window, cx))
+                    .update(cx, |workspace, cx| {
+                        apex_tests::file_saved(workspace, path.clone(), window, cx);
+                        if deploy {
+                            scope_modal::deploy_saved_file(workspace, path, window, cx);
+                        }
+                    })
                     .ok();
             });
         })
@@ -146,6 +152,9 @@ pub fn init(cx: &mut App) {
         });
         workspace.register_action(|workspace, action: &zed_actions::salesforce::ModifyRunConfiguration, window, cx| {
             apex_tests::modify_run_configuration(workspace, action.tests.clone(), window, cx);
+        });
+        workspace.register_action(|workspace, action: &zed_actions::salesforce::WatchTests, window, cx| {
+            apex_tests::watch(workspace, apex_tests::store::SavedRun::ad_hoc(action.tests.clone(), false), window, cx);
         });
         workspace.register_action(|workspace, _: &zed_actions::salesforce::RerunLastTests, window, cx| {
             apex_tests::rerun_last(workspace, window, cx);

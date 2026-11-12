@@ -1,6 +1,7 @@
 mod panel;
 mod run_config;
 pub mod store;
+mod watch;
 
 pub use panel::TestsPanel;
 use store::SavedRun;
@@ -251,6 +252,20 @@ pub fn rerun_last(workspace: &mut Workspace, window: &mut Window, cx: &mut Conte
     };
     workspace.focus_panel::<TestsPanel>(window, cx);
     panel.update(cx, |panel, cx| panel.rerun_last(window, cx));
+}
+
+pub fn watch(workspace: &mut Workspace, run: SavedRun, window: &mut Window, cx: &mut Context<Workspace>) {
+    let Some(panel) = workspace.panel::<TestsPanel>(cx) else {
+        return;
+    };
+    workspace.focus_panel::<TestsPanel>(window, cx);
+    panel.update(cx, |panel, cx| panel.watch(run, cx));
+}
+
+pub fn file_saved(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    if let Some(panel) = workspace.panel::<TestsPanel>(cx) {
+        panel.update(cx, |panel, cx| panel.file_saved(path, window, cx));
+    }
 }
 
 pub fn modify_run_configuration(workspace: &mut Workspace, tests: Vec<String>, window: &mut Window, cx: &mut Context<Workspace>) {

@@ -1881,7 +1881,7 @@ impl CodeActionContents {
     fn len(&self) -> usize {
         let tasks_len = self.tasks.as_ref().map_or(0, |tasks| tasks.templates.len());
         let code_actions_len = self.actions.as_ref().map_or(0, |actions| actions.len());
-        let salesforce_len = if self.salesforce_tests.is_some() { 4 } else { 0 };
+        let salesforce_len = if self.salesforce_tests.is_some() { 5 } else { 0 };
         tasks_len + code_actions_len + self.debug_scenarios.len() + salesforce_len
     }
 
@@ -1925,6 +1925,9 @@ impl CodeActionContents {
                     coverage: true,
                 },
                 CodeActionsItem::SalesforceModifyRun {
+                    tests: tests.clone(),
+                },
+                CodeActionsItem::SalesforceWatch {
                     tests: tests.clone(),
                 },
                 CodeActionsItem::SalesforceRerunLast,
@@ -1973,6 +1976,9 @@ pub enum CodeActionsItem {
     SalesforceModifyRun {
         tests: String,
     },
+    SalesforceWatch {
+        tests: String,
+    },
     SalesforceRerunLast,
 }
 
@@ -1984,6 +1990,7 @@ impl CodeActionsItem {
             Self::DebugScenario(scenario) => scenario.label.to_string(),
             Self::SalesforceTests { coverage, .. } => salesforce_tests_label(*coverage).to_string(),
             Self::SalesforceModifyRun { .. } => SALESFORCE_MODIFY_RUN_LABEL.to_string(),
+            Self::SalesforceWatch { .. } => SALESFORCE_WATCH_LABEL.to_string(),
             Self::SalesforceRerunLast => SALESFORCE_RERUN_LAST_LABEL.to_string(),
         }
     }
@@ -1995,12 +2002,14 @@ impl CodeActionsItem {
             Self::DebugScenario(scenario) => format!("debug: {}", scenario.label),
             Self::SalesforceTests { coverage, .. } => salesforce_tests_label(*coverage).to_string(),
             Self::SalesforceModifyRun { .. } => SALESFORCE_MODIFY_RUN_LABEL.to_string(),
+            Self::SalesforceWatch { .. } => SALESFORCE_WATCH_LABEL.to_string(),
             Self::SalesforceRerunLast => SALESFORCE_RERUN_LAST_LABEL.to_string(),
         }
     }
 }
 
 const SALESFORCE_MODIFY_RUN_LABEL: &str = "Modify Run Configuration…";
+const SALESFORCE_WATCH_LABEL: &str = "Watch";
 const SALESFORCE_RERUN_LAST_LABEL: &str = "Rerun last";
 
 fn salesforce_tests_label(coverage: bool) -> &'static str {
@@ -2165,6 +2174,9 @@ impl CodeActionsMenu {
                     }
                     CodeActionsItem::SalesforceModifyRun { .. } => {
                         SALESFORCE_MODIFY_RUN_LABEL.chars().count()
+                    }
+                    CodeActionsItem::SalesforceWatch { .. } => {
+                        SALESFORCE_WATCH_LABEL.chars().count()
                     }
                     CodeActionsItem::SalesforceRerunLast => {
                         SALESFORCE_RERUN_LAST_LABEL.chars().count()
