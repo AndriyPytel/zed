@@ -1010,6 +1010,7 @@ pub mod salesforce {
     pub struct RunTests {
         pub tests: Vec<String>,
         pub coverage: bool,
+        pub profile: bool,
     }
 
     /// Runs the Apex test classes in the given files and folders.
