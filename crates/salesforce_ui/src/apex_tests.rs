@@ -436,9 +436,11 @@ fn reuse_values(level_id: &str, expiration: DateTime<Utc>) -> String {
     format!("DebugLevelId={level_id} ExpirationDate={}", crate::logging::format_time(expiration))
 }
 
-fn restore_values(saved: &TraceFlagRecord) -> String {
+// Salesforce rejects an ExpirationDate in the past, so an expired flag gets the earliest valid one.
+fn restore_values(saved: &TraceFlagRecord, now: DateTime<Utc>) -> String {
     let mut values = format!("DebugLevelId={}", saved.debug_level_id);
-    for (field, time) in [("StartDate", saved.start), ("ExpirationDate", saved.expiration)] {
+    let expiration = saved.expiration.map(|time| if time > now { time } else { now + Duration::minutes(1) });
+    for (field, time) in [("StartDate", saved.start), ("ExpirationDate", expiration)] {
         if let Some(time) = time {
             values.push_str(&format!(" {field}={}", crate::logging::format_time(time)));
         }
@@ -493,7 +495,7 @@ pub async fn start_trace(profiling: bool, username: &str, cwd: &Path) -> Result<
 pub async fn stop_trace(flag: &TraceFlag, username: &str, cwd: &Path) -> Result<()> {
     let outcome = match flag {
         TraceFlag::Created(id) => delete_record("TraceFlag", id, username, cwd).await,
-        TraceFlag::Reused(saved) => update_record("TraceFlag", &saved.id, &restore_values(saved), username, cwd).await,
+        TraceFlag::Reused(saved) => update_record("TraceFlag", &saved.id, &restore_values(saved, Utc::now()), username, cwd).await,
     };
     outcome.map_err(|error| anyhow!(restore_failure(flag.id(), &error)))
 }
@@ -626,9 +628,18 @@ mod tests {
         assert!(reuse.starts_with("DebugLevelId=7dl000000000001 ExpirationDate="));
         assert!(!reuse.contains("StartDate"));
         assert_eq!(
-            restore_values(&flag),
+            restore_values(&flag, flag.start.unwrap()),
             "DebugLevelId=7dl000000000009 StartDate=2026-01-01T10:00:00.000Z ExpirationDate=2026-01-01T11:00:00.000Z"
         );
+    }
+
+    #[test]
+    fn an_expired_flag_cannot_get_its_past_expiry_back() {
+        let flag = expired_flag();
+        let now = flag.expiration.unwrap() + Duration::days(1);
+        let values = restore_values(&flag, now);
+        assert!(values.starts_with("DebugLevelId=7dl000000000009"));
+        assert!(values.ends_with(&format!("ExpirationDate={}", crate::logging::format_time(now + Duration::minutes(1)))), "{values}");
     }
 
     #[test]
@@ -757,5 +768,49 @@ mod tests {
     fn labels_summarize_a_selection() {
         assert_eq!(selection_label(&["A".into()]), "A");
         assert_eq!(selection_label(&["A".into(), "B".into(), "C".into()]), "A +2");
+    }
+
+    fn live_org() -> String {
+        std::env::var("LIVE_ORG").expect("LIVE_ORG: username of the org to check")
+    }
+
+    async fn live_flags(cwd: &Path) -> String {
+        let soql = "SELECT Id, DebugLevelId, StartDate, ExpirationDate FROM TraceFlag";
+        query(soql, true, &live_org(), cwd).await.unwrap()["records"].to_string()
+    }
+
+    // Live check against FSL_Playground: `LIVE_STOP=1` aborts the run midway like the Stop button.
+    #[test]
+    #[ignore]
+    fn live_trace_around_a_test_run() {
+        smol::block_on(async {
+            let org = live_org();
+            let cwd = PathBuf::from(std::env::var("LIVE_PROJECT").expect("LIVE_PROJECT: sfdx project dir"));
+            let cwd = cwd.as_path();
+            let stop = std::env::var("LIVE_STOP").is_ok();
+            let tests = vec![if stop { "ZedDemoSlow1Test" } else { "ZedDemoLogTest" }.to_string()];
+            println!("BEFORE {}", live_flags(cwd).await);
+            let since = Utc::now() - Duration::minutes(1);
+            let flag = start_trace(false, &org, cwd).await.unwrap();
+            println!("DURING {}", live_flags(cwd).await);
+            let args = run_args(&tests, false, &org);
+            let args: Vec<&str> = args.iter().map(String::as_str).chain(["--json"]).collect();
+            if stop {
+                let mut child = std::process::Command::new("sf").args(&args).current_dir(cwd).stdout(std::process::Stdio::null()).spawn().unwrap();
+                smol::Timer::after(std::time::Duration::from_secs(6)).await;
+                child.kill().unwrap();
+                abort_running_classes(&tests, &org, cwd).await.unwrap();
+            } else {
+                let result = crate::sf::run_sf_envelope(&args, cwd).await.unwrap();
+                println!("RESULTS {:?}", parse_run(&result["result"]).results.iter().map(|r| (r.full_name(), r.outcome.passed())).collect::<Vec<_>>());
+            }
+            let logs = fetch_logs(since, &org, cwd).await.unwrap();
+            println!("LOGS {} {:?}", logs.len(), logs.iter().map(|(id, body)| (id.clone(), body.len())).collect::<Vec<_>>());
+            if let Some((_, body)) = logs.first() {
+                std::fs::write(std::env::var("LIVE_LOG_OUT").unwrap_or("/tmp/zed15-live2.log".into()), body).unwrap();
+            }
+            stop_trace(&flag, &org, cwd).await.unwrap();
+            println!("AFTER {}", live_flags(cwd).await);
+        });
     }
 }

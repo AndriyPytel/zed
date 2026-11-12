@@ -302,3 +302,31 @@ fn a_trigger_file_breakpoint_stops_in_the_trigger() {
         "/ws/triggers/AccountTrigger.trigger"
     );
 }
+
+#[test]
+#[ignore = "needs LIVE_LOG (a fresh ZedDemoLogTest FINEST log) and LIVE_SERVICE (path of ZedDemoService.cls)"]
+fn a_real_org_log_stops_on_a_breakpoint_with_locals_and_steps() {
+    let log = std::env::var("LIVE_LOG").expect("LIVE_LOG");
+    let service = std::env::var("LIVE_SERVICE").expect("LIVE_SERVICE");
+    let mut client = Client::start();
+    client.launch(&log);
+    let response = client.breakpoints(&service, &[4]);
+    assert_eq!(response["body"]["breakpoints"][0]["verified"], true);
+    let stopped = client.run_to_first_stop();
+    assert_eq!(stopped["body"]["reason"], "breakpoint");
+    let frame = client.top_frame();
+    assert_eq!(frame["name"], "ZedDemoService.add(Integer, Integer)");
+    assert_eq!(frame["line"], 4);
+    assert_eq!(frame["source"]["path"], service.as_str());
+    let total = client.local(&frame, "total");
+    println!("total={total} a={} b={}", client.local(&frame, "a"), client.local(&frame, "b"));
+    assert_eq!(total["type"], "Integer");
+    assert!(total["value"].is_string());
+    client.step("stepOut");
+    let caller = client.top_frame();
+    println!("after stepOut: {} line {}", caller["name"], caller["line"]);
+    assert!(caller["name"].as_str().unwrap().starts_with("ZedDemoLogTest"));
+    let stopped = client.step("stepIn");
+    println!("stepIn: {} line {}", client.top_frame()["name"], client.top_frame()["line"]);
+    assert_eq!(stopped["body"]["reason"], "step");
+}
