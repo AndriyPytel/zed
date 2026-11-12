@@ -1,0 +1,90 @@
+{
+ "status": 100,
+ "result": {
+  "summary": {
+   "failRate": "25%",
+   "failing": 1,
+   "hostname": "https://example.my.salesforce.com",
+   "orgId": "00DWU00000uNsyj2AC",
+   "outcome": "Failed",
+   "passRate": "75%",
+   "passing": 3,
+   "skipped": 0,
+   "testRunId": "707WU00001TaruT",
+   "testStartTime": "2026-11-12T14:51:42.000Z",
+   "testsRan": 4,
+   "userId": "005WU00001AoBLNYA3",
+   "username": "dev@example.com",
+   "commandTime": "160 ms",
+   "testExecutionTime": "1569 ms",
+   "testTotalTime": "1569 ms"
+  },
+  "tests": [
+   {
+    "Id": "07MWU00000EraJp2AJ",
+    "QueueItemId": "709WU00000VXLrYYAX",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001TaruTYAR",
+    "MethodName": "addsNumbers",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TXMFaYAP",
+     "Name": "ZedDemoServiceTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 37,
+    "FullName": "ZedDemoServiceTest.addsNumbers"
+   },
+   {
+    "Id": "07MWU00000EraJq2AJ",
+    "QueueItemId": "709WU00000VXLrYYAX",
+    "StackTrace": "Class.ZedDemoServiceTest.failsOnPurpose: line 12, column 1",
+    "Message": "System.AssertException: Assertion Failed: expected failure: Expected: 1, Actual: 5",
+    "AsyncApexJobId": "707WU00001TaruTYAR",
+    "MethodName": "failsOnPurpose",
+    "Outcome": "Fail",
+    "ApexClass": {
+     "Id": "01pWU00000TXMFaYAP",
+     "Name": "ZedDemoServiceTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 13,
+    "FullName": "ZedDemoServiceTest.failsOnPurpose"
+   },
+   {
+    "Id": "07MWU00000EraJr2AJ",
+    "QueueItemId": "709WU00000VXLrYYAX",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001TaruTYAR",
+    "MethodName": "innerHelperWorks",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TXMFaYAP",
+     "Name": "ZedDemoServiceTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 10,
+    "FullName": "ZedDemoServiceTest.innerHelperWorks"
+   },
+   {
+    "Id": "07MWU00000EraJs2AJ",
+    "QueueItemId": "709WU00000VXLrYYAX",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001TaruTYAR",
+    "MethodName": "slowOne",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TXMFaYAP",
+     "Name": "ZedDemoServiceTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 1509,
+    "FullName": "ZedDemoServiceTest.slowOne"
+   }
+  ]
+ },
+ "warnings": []
+}

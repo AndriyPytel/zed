@@ -30,18 +30,21 @@ pub fn percent(covered: u32, total: u32) -> u32 {
     (f64::from(covered) * 100.0 / f64::from(total)).round() as u32
 }
 
-/// Reads `result.codecoverage[]` of `sf apex run test --code-coverage --json`.
+/// Reads `result.coverage.coverage[]` of `sf apex run test --code-coverage --json`: `lines` maps a line number to 1 (covered) or 0.
 pub fn parse_coverage(result: &Value) -> Vec<(String, ClassCoverage)> {
-    let lines = |value: &Value| -> Vec<u32> {
-        value.as_array().into_iter().flatten().filter_map(|line| line.as_u64().map(|line| line as u32)).collect()
-    };
-    result["codecoverage"]
+    result["coverage"]["coverage"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|class| {
             let name = class["name"].as_str()?.to_string();
-            let coverage = ClassCoverage { covered: lines(&class["coveredLines"]), uncovered: lines(&class["uncoveredLines"]) };
+            let mut coverage = ClassCoverage::default();
+            for (line, hits) in class["lines"].as_object().into_iter().flatten() {
+                let line = line.parse().ok()?;
+                if hits.as_u64().unwrap_or(0) > 0 { coverage.covered.push(line) } else { coverage.uncovered.push(line) }
+            }
+            coverage.covered.sort_unstable();
+            coverage.uncovered.sort_unstable();
             (coverage.total() > 0).then_some((name, coverage))
         })
         .collect()
@@ -290,7 +293,7 @@ mod tests {
     use super::*;
 
     fn fixture() -> Value {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/apex_test_coverage.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/apex_test_run_real_coverage.json");
         serde_json::from_str::<Value>(&std::fs::read_to_string(path).unwrap()).unwrap()["result"].clone()
     }
 
@@ -299,19 +302,15 @@ mod tests {
     }
 
     #[test]
-    fn parses_the_codecoverage_of_a_real_run() {
+    fn parses_the_coverage_of_a_real_run() {
         let parsed = parse_coverage(&fixture());
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].0, "AccountService");
-        assert_eq!(parsed[0].1, class(&[3, 4, 5, 9], &[7, 8]));
-        assert_eq!(percent(4, 6), 67);
-        assert_eq!(parsed[1].0, "AccountTrigger");
+        assert_eq!(parsed, vec![("ZedDemoService".to_string(), class(&[2, 3, 4, 7, 8, 9, 15, 16], &[11]))]);
     }
 
     #[test]
     fn classes_without_lines_and_runs_without_coverage_are_skipped() {
         assert!(parse_coverage(&serde_json::json!({ "tests": [] })).is_empty());
-        let empty = serde_json::json!({ "codecoverage": [{ "name": "Empty", "coveredLines": [], "uncoveredLines": [] }] });
+        let empty = serde_json::json!({ "coverage": { "coverage": [{ "name": "Empty", "lines": {} }] } });
         assert!(parse_coverage(&empty).is_empty());
     }
 

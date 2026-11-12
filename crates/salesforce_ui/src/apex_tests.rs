@@ -90,19 +90,28 @@ pub fn run_args(tests: &[String], coverage: bool, username: &str) -> Vec<String>
     args
 }
 
+/// `sf` prints test fields capitalised (`MethodName`) in `--json` output; the lowercase-first spelling is also accepted.
+fn field<'a>(test: &'a Value, name: &str) -> &'a Value {
+    let capitalised = name[..1].to_uppercase() + &name[1..];
+    match &test[capitalised.as_str()] {
+        Value::Null => &test[name],
+        value => value,
+    }
+}
+
 pub fn parse_run(result: &Value) -> ParsedRun {
     let results = result["tests"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|test| TestResult {
-            class: text(&test["apexClass"]["name"]),
-            method: text(&test["methodName"]),
-            outcome: Outcome::parse(test["outcome"].as_str().unwrap_or("Fail")),
-            run_time_ms: test["runTime"].as_u64().unwrap_or(0),
-            message: test["message"].as_str().filter(|message| !message.is_empty()).map(str::to_string),
-            stack_trace: test["stackTrace"].as_str().filter(|trace| !trace.is_empty()).map(str::to_string),
-            log_id: test["apexLogId"].as_str().map(str::to_string),
+            class: text(field(field(test, "apexClass"), "name")),
+            method: text(field(test, "methodName")),
+            outcome: Outcome::parse(field(test, "outcome").as_str().unwrap_or("Fail")),
+            run_time_ms: field(test, "runTime").as_u64().unwrap_or(0),
+            message: field(test, "message").as_str().filter(|message| !message.is_empty()).map(str::to_string),
+            stack_trace: field(test, "stackTrace").as_str().filter(|trace| !trace.is_empty()).map(str::to_string),
+            log_id: field(test, "apexLogId").as_str().map(str::to_string),
         })
         .collect();
     ParsedRun {
@@ -365,7 +374,31 @@ pub fn abort_query(test_run_id: &str) -> String {
     format!("SELECT Id FROM ApexTestQueueItem WHERE ParentJobId = '{test_run_id}' AND Status IN {UNFINISHED}")
 }
 
-/// The CLI aborts a run on SIGINT itself; this is the same update for a run whose process has already ended.
+/// Unfinished queue items of the classes, newest run first. The `sf` process does not abort the org run on SIGINT (verified on sf 2.145),
+/// and the run id is only known once `sf` has printed its result.
+pub fn abort_classes_query(tests: &[String]) -> String {
+    let mut classes: Vec<&str> = tests.iter().map(|test| test.split('.').next().unwrap_or(test)).collect();
+    classes.sort_unstable();
+    classes.dedup();
+    let names = classes.iter().map(|class| format!("'{class}'")).collect::<Vec<_>>().join(", ");
+    format!(
+        "SELECT Id, ParentJobId FROM ApexTestQueueItem WHERE ApexClass.Name IN ({names}) AND Status IN {UNFINISHED} ORDER BY CreatedDate DESC"
+    )
+}
+
+pub async fn abort_running_classes(tests: &[String], username: &str, cwd: &Path) -> Result<()> {
+    let items = query(&abort_classes_query(tests), true, username, cwd).await?;
+    let items = records(&items);
+    let Some(newest_run) = items.first().map(|item| text(&item["ParentJobId"])) else {
+        return Ok(());
+    };
+    for item in items.iter().filter(|item| text(&item["ParentJobId"]) == newest_run) {
+        update_record("ApexTestQueueItem", &text(&item["Id"]), "Status=Aborted", username, cwd).await?;
+    }
+    Ok(())
+}
+
+/// The same update for a run whose process has already ended and whose id is known.
 pub async fn abort_queue_items(test_run_id: &str, username: &str, cwd: &Path) -> Result<()> {
     let items = query(&abort_query(test_run_id), true, username, cwd).await?;
     for item in records(&items) {
@@ -458,9 +491,29 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_real_cli_output_with_capitalised_fields() {
+        let pass = parse_run(&fixture("apex_test_run_real_pass")["result"]);
+        assert_eq!(pass.test_run_id.as_deref(), Some("707WU00001TackV"));
+        assert_eq!(pass.results.len(), 2);
+        assert_eq!(pass.results[0].class, "tt_UtilControllerTest");
+        assert!(pass.results.iter().all(|result| result.outcome.passed() && result.run_time_ms > 0));
+        let fail = parse_run(&fixture("apex_test_run_real_fail")["result"]);
+        let failed = fail.results.iter().find(|result| !result.outcome.passed()).unwrap();
+        assert_eq!(failed.method, "failsOnPurpose");
+        assert!(failed.message.as_deref().unwrap().contains("expected failure"));
+        assert!(failed.stack_trace.as_deref().and_then(stack_frame).is_some());
+        assert!(fail.results.iter().any(|result| result.run_time_ms >= 1500));
+        assert_eq!(failed_selection(&fail.results), ["ZedDemoServiceTest.failsOnPurpose"]);
+        let method = parse_run(&fixture("apex_test_run_real_method")["result"]);
+        assert_eq!(method.results.len(), 1);
+        assert_eq!(method.results[0].method, "addsNumbers");
+    }
+
+    #[test]
     fn a_coverage_run_carries_the_coverage_of_its_classes() {
-        let run = parse_run(&fixture("apex_test_coverage")["result"]);
-        assert_eq!(run.coverage.len(), 2);
+        let run = parse_run(&fixture("apex_test_run_real_coverage")["result"]);
+        assert_eq!(run.coverage.len(), 1);
+        assert_eq!(run.coverage[0].0, "ZedDemoService");
         assert!(parse_run(&fixture("apex_test_pass")["result"]).coverage.is_empty());
     }
 
@@ -561,6 +614,14 @@ mod tests {
         assert_eq!(find_apex_file(&root, "Thing"), Some(classes.join("Thing.cls")));
         assert_eq!(find_apex_file(&root, "Missing"), None);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn abort_classes_query_names_each_class_once() {
+        let tests = ["A.one".to_string(), "A.two".to_string(), "B".to_string()];
+        let query = abort_classes_query(&tests);
+        assert!(query.contains("ApexClass.Name IN ('A', 'B')"));
+        assert!(query.ends_with("ORDER BY CreatedDate DESC"));
     }
 
     #[test]

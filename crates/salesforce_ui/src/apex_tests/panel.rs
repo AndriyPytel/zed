@@ -1,5 +1,5 @@
 use super::{
-    Outcome, ParsedRun, Profile, StackFrame, TestResult, abort_queue_items, assign_logs, failed_selection, fetch_logs,
+    Outcome, ParsedRun, Profile, StackFrame, TestResult, abort_queue_items, abort_running_classes, assign_logs, failed_selection, fetch_logs,
     build_profile, find_apex_file, resolve_org, selection_label, stack_frame, start_trace, stop_trace, test_run_id_from_message,
     run_config,
     watch::Watcher,
@@ -490,10 +490,15 @@ impl TestsPanel {
         };
         let run = &mut self.runs[index];
         match (&run.state, run.pid, run.test_run_id.clone(), run.username.clone()) {
-            (RunState::Running, Some(pid), ..) => {
+            (RunState::Running, Some(pid), _, username) => {
                 run.stop_requested = true;
+                let tests = run.config.tests.clone();
+                let cwd = run.cwd.clone();
                 cx.background_spawn(async move {
                     new_command("kill").args(["-INT", &pid.to_string()]).status().await.log_err();
+                    if let Some(username) = username {
+                        abort_running_classes(&tests, &username, &cwd).await.log_err();
+                    }
                 })
                 .detach();
             }

@@ -1,0 +1,58 @@
+{
+ "status": 0,
+ "result": {
+  "summary": {
+   "failRate": "0%",
+   "failing": 0,
+   "hostname": "https://example.my.salesforce.com",
+   "orgId": "00DWU00000uNsyj2AC",
+   "outcome": "Passed",
+   "passRate": "100%",
+   "passing": 2,
+   "skipped": 0,
+   "testRunId": "707WU00001TackV",
+   "testStartTime": "2026-11-12T14:44:41.000Z",
+   "testsRan": 2,
+   "userId": "005WU00001AoBLNYA3",
+   "username": "dev@example.com",
+   "commandTime": "149 ms",
+   "testExecutionTime": "139 ms",
+   "testTotalTime": "139 ms"
+  },
+  "tests": [
+   {
+    "Id": "07MWU00000Era252AB",
+    "QueueItemId": "709WU00000VXIXOYA5",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001TackVYAR",
+    "MethodName": "testGetCurrentUser",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TGQykYAH",
+     "Name": "tt_UtilControllerTest",
+     "NamespacePrefix": "trlhdtips"
+    },
+    "RunTime": 53,
+    "FullName": "trlhdtips.tt_UtilControllerTest.testGetCurrentUser"
+   },
+   {
+    "Id": "07MWU00000Era262AB",
+    "QueueItemId": "709WU00000VXIXOYA5",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001TackVYAR",
+    "MethodName": "testResetMyPassword",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TGQykYAH",
+     "Name": "tt_UtilControllerTest",
+     "NamespacePrefix": "trlhdtips"
+    },
+    "RunTime": 86,
+    "FullName": "trlhdtips.tt_UtilControllerTest.testResetMyPassword"
+   }
+  ]
+ },
+ "warnings": []
+}

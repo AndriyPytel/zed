@@ -1,0 +1,234 @@
+{
+ "status": 100,
+ "result": {
+  "summary": {
+   "failRate": "25%",
+   "failing": 1,
+   "hostname": "https://example.my.salesforce.com",
+   "orgId": "00DWU00000uNsyj2AC",
+   "outcome": "Failed",
+   "passRate": "75%",
+   "passing": 3,
+   "skipped": 0,
+   "testRunId": "707WU00001Tad43",
+   "testStartTime": "2026-11-12T14:51:47.000Z",
+   "testsRan": 4,
+   "userId": "005WU00001AoBLNYA3",
+   "username": "dev@example.com",
+   "commandTime": "163 ms",
+   "testExecutionTime": "1555 ms",
+   "testTotalTime": "1555 ms",
+   "orgWideCoverage": "88%",
+   "testRunCoverage": "89%"
+  },
+  "tests": [
+   {
+    "Id": "07MWU00000EraLR2AZ",
+    "QueueItemId": "709WU00000VXNVRYA5",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001Tad43YAB",
+    "MethodName": "addsNumbers",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TXMFaYAP",
+     "Name": "ZedDemoServiceTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 23,
+    "FullName": "ZedDemoServiceTest.addsNumbers"
+   },
+   {
+    "Id": "07MWU00000EraLS2AZ",
+    "QueueItemId": "709WU00000VXNVRYA5",
+    "StackTrace": "Class.ZedDemoServiceTest.failsOnPurpose: line 12, column 1",
+    "Message": "System.AssertException: Assertion Failed: expected failure: Expected: 1, Actual: 5",
+    "AsyncApexJobId": "707WU00001Tad43YAB",
+    "MethodName": "failsOnPurpose",
+    "Outcome": "Fail",
+    "ApexClass": {
+     "Id": "01pWU00000TXMFaYAP",
+     "Name": "ZedDemoServiceTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 16,
+    "FullName": "ZedDemoServiceTest.failsOnPurpose"
+   },
+   {
+    "Id": "07MWU00000EraLT2AZ",
+    "QueueItemId": "709WU00000VXNVRYA5",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001Tad43YAB",
+    "MethodName": "innerHelperWorks",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TXMFaYAP",
+     "Name": "ZedDemoServiceTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 8,
+    "FullName": "ZedDemoServiceTest.innerHelperWorks"
+   },
+   {
+    "Id": "07MWU00000EraLU2AZ",
+    "QueueItemId": "709WU00000VXNVRYA5",
+    "StackTrace": null,
+    "Message": null,
+    "AsyncApexJobId": "707WU00001Tad43YAB",
+    "MethodName": "slowOne",
+    "Outcome": "Pass",
+    "ApexClass": {
+     "Id": "01pWU00000TXMFaYAP",
+     "Name": "ZedDemoServiceTest",
+     "NamespacePrefix": null
+    },
+    "RunTime": 1508,
+    "FullName": "ZedDemoServiceTest.slowOne"
+   }
+  ],
+  "coverage": {
+   "coverage": [
+    {
+     "id": "01pWU00000TXMFZYA5",
+     "name": "ZedDemoService",
+     "totalLines": 9,
+     "lines": {
+      "2": 1,
+      "3": 1,
+      "4": 1,
+      "7": 1,
+      "8": 1,
+      "9": 1,
+      "11": 0,
+      "15": 1,
+      "16": 1
+     },
+     "totalCovered": 8,
+     "coveredPercent": 89
+    }
+   ],
+   "records": [
+    {
+     "ApexTestClass": {
+      "Id": "07MWU00000EraLR2AZ",
+      "Name": "ZedDemoServiceTest"
+     },
+     "Coverage": {
+      "coveredLines": [
+       2,
+       3,
+       4,
+       7,
+       8,
+       9
+      ],
+      "uncoveredLines": [
+       11,
+       15,
+       16
+      ]
+     },
+     "TestMethodName": "addsNumbers",
+     "NumLinesCovered": 6,
+     "ApexClassOrTrigger": {
+      "Id": "01pWU00000TXMFZYA5",
+      "Name": "ZedDemoService"
+     },
+     "NumLinesUncovered": 3
+    },
+    {
+     "ApexTestClass": {
+      "Id": "07MWU00000EraLS2AZ",
+      "Name": "ZedDemoServiceTest"
+     },
+     "Coverage": {
+      "coveredLines": [
+       2,
+       3,
+       4,
+       7
+      ],
+      "uncoveredLines": [
+       8,
+       9,
+       11,
+       15,
+       16
+      ]
+     },
+     "TestMethodName": "failsOnPurpose",
+     "NumLinesCovered": 4,
+     "ApexClassOrTrigger": {
+      "Id": "01pWU00000TXMFZYA5",
+      "Name": "ZedDemoService"
+     },
+     "NumLinesUncovered": 5
+    },
+    {
+     "ApexTestClass": {
+      "Id": "07MWU00000EraLT2AZ",
+      "Name": "ZedDemoServiceTest"
+     },
+     "Coverage": {
+      "coveredLines": [
+       2,
+       7,
+       15,
+       16
+      ],
+      "uncoveredLines": [
+       3,
+       4,
+       8,
+       9,
+       11
+      ]
+     },
+     "TestMethodName": "innerHelperWorks",
+     "NumLinesCovered": 4,
+     "ApexClassOrTrigger": {
+      "Id": "01pWU00000TXMFZYA5",
+      "Name": "ZedDemoService"
+     },
+     "NumLinesUncovered": 5
+    },
+    {
+     "ApexTestClass": {
+      "Id": "07MWU00000EraLU2AZ",
+      "Name": "ZedDemoServiceTest"
+     },
+     "Coverage": {
+      "coveredLines": [
+       2,
+       7,
+       15
+      ],
+      "uncoveredLines": [
+       3,
+       4,
+       8,
+       9,
+       11,
+       16
+      ]
+     },
+     "TestMethodName": "slowOne",
+     "NumLinesCovered": 3,
+     "ApexClassOrTrigger": {
+      "Id": "01pWU00000TXMFZYA5",
+      "Name": "ZedDemoService"
+     },
+     "NumLinesUncovered": 6
+    }
+   ],
+   "summary": {
+    "totalLines": 9,
+    "coveredLines": 8,
+    "orgWideCoverage": "88%",
+    "testRunCoverage": "89%"
+   }
+  }
+ },
+ "warnings": []
+}
