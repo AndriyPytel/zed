@@ -296,6 +296,24 @@ impl Editor {
                 );
                 Some(Task::ready(Ok(())))
             }
+            CodeActionsItem::SalesforceModifyRun { tests } => {
+                window.dispatch_action(
+                    Box::new(zed_actions::salesforce::ModifyRunConfiguration { tests: vec![tests] }),
+                    cx,
+                );
+                Some(Task::ready(Ok(())))
+            }
+            CodeActionsItem::SalesforceWatch { tests } => {
+                window.dispatch_action(
+                    Box::new(zed_actions::salesforce::WatchTests { tests: vec![tests] }),
+                    cx,
+                );
+                Some(Task::ready(Ok(())))
+            }
+            CodeActionsItem::SalesforceRerunLast => {
+                window.dispatch_action(Box::new(zed_actions::salesforce::RerunLastTests), cx);
+                Some(Task::ready(Ok(())))
+            }
             CodeActionsItem::DebugScenario(scenario) => {
                 let context = actions_menu.actions.context.into();
 

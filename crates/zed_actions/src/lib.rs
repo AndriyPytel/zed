@@ -1026,6 +1026,26 @@ pub mod salesforce {
     #[serde(deny_unknown_fields)]
     pub struct RunTestsContext;
 
+    /// Opens the editor of a saved Apex test run, pre-filled with the given tests.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct ModifyRunConfiguration {
+        pub tests: Vec<String>,
+    }
+
+    /// Watches the given Apex tests: saving an Apex file deploys it and reruns them.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct WatchTests {
+        pub tests: Vec<String>,
+    }
+
+    /// Repeats the previous Apex test run with the same org and flags.
+    #[derive(Clone, PartialEq, Debug, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce)]
+    #[serde(deny_unknown_fields)]
+    pub struct RerunLastTests;
+
     /// Opens the Salesforce deployment scope for a file or folder.
     #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
     #[action(namespace = salesforce, no_json)]

@@ -1,11 +1,16 @@
 mod panel;
 mod profile;
+mod run_config;
+pub mod store;
+mod watch;
 
 pub use panel::TestsPanel;
 pub use profile::{Profile, ProfiledMethod, ProfiledQuery, build_profile};
+use store::SavedRun;
 
 use crate::levels::{preset_levels, profile_levels};
 use crate::logging::{create_record, delete_record, level_record_values, query, records, text, update_record};
+use crate::org::{Org, OrgList};
 use crate::sf::run_sf;
 use anyhow::{Result, anyhow};
 use editor::Editor;
@@ -241,7 +246,55 @@ pub fn start(workspace: &mut Workspace, tests: Vec<String>, coverage: bool, prof
         return;
     };
     workspace.focus_panel::<TestsPanel>(window, cx);
-    panel.update(cx, |panel, cx| panel.start(tests, coverage, profile, window, cx));
+    panel.update(cx, |panel, cx| {
+        if profile {
+            panel.start_profile(tests, window, cx)
+        } else {
+            panel.start(tests, coverage, window, cx)
+        }
+    });
+}
+
+pub fn rerun_last(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    let Some(panel) = workspace.panel::<TestsPanel>(cx) else {
+        return;
+    };
+    workspace.focus_panel::<TestsPanel>(window, cx);
+    panel.update(cx, |panel, cx| panel.rerun_last(window, cx));
+}
+
+pub fn watch(workspace: &mut Workspace, run: SavedRun, window: &mut Window, cx: &mut Context<Workspace>) {
+    let Some(panel) = workspace.panel::<TestsPanel>(cx) else {
+        return;
+    };
+    workspace.focus_panel::<TestsPanel>(window, cx);
+    panel.update(cx, |panel, cx| panel.watch(run, cx));
+}
+
+pub fn file_saved(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    if let Some(panel) = workspace.panel::<TestsPanel>(cx) {
+        panel.update(cx, |panel, cx| panel.file_saved(path, window, cx));
+    }
+}
+
+pub fn modify_run_configuration(workspace: &mut Workspace, tests: Vec<String>, window: &mut Window, cx: &mut Context<Workspace>) {
+    run_config::open(workspace, SavedRun::ad_hoc(tests, false), None, window, cx);
+}
+
+/// The org a run targets: the named alias or username, else the default org.
+pub fn resolve_org(orgs: &OrgList, wanted: Option<&str>) -> Result<Org, String> {
+    match wanted {
+        Some(wanted) => orgs
+            .orgs
+            .iter()
+            .find(|org| org.username == wanted || org.alias.as_deref() == Some(wanted))
+            .cloned()
+            .ok_or_else(|| format!("Unknown org \"{wanted}\"")),
+        None => orgs
+            .default
+            .and_then(|default| orgs.orgs.get(default).cloned())
+            .ok_or_else(|| "No default org: run `sf config set target-org`".to_string()),
+    }
 }
 
 /// Runs the test method or class under the cursor of the active Apex file.
@@ -503,6 +556,17 @@ mod tests {
         assert!(query.contains("ParentJobId = '707000000000AAA'"));
         assert!(query.contains("'Processing'"));
         assert!(!query.contains("'Completed'"));
+    }
+
+    #[test]
+    fn runs_target_the_named_org_or_the_default() {
+        let org = |alias: Option<&str>, username: &str| Org { alias: alias.map(str::to_string), username: username.into() };
+        let orgs = OrgList { orgs: vec![org(Some("dev"), "a@x.com"), org(None, "b@x.com")], default: Some(0) };
+        assert_eq!(resolve_org(&orgs, None).unwrap().username, "a@x.com");
+        assert_eq!(resolve_org(&orgs, Some("b@x.com")).unwrap().username, "b@x.com");
+        assert_eq!(resolve_org(&orgs, Some("dev")).unwrap().username, "a@x.com");
+        assert!(resolve_org(&orgs, Some("nope")).is_err());
+        assert!(resolve_org(&OrgList { orgs: vec![], default: None }, None).is_err());
     }
 
     #[test]
