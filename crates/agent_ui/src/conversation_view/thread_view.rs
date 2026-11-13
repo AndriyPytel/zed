@@ -7394,6 +7394,8 @@ impl ThreadView {
                 let opaque_window = cx.theme().window_background_appearance()
                     == gpui::WindowBackgroundAppearance::Opaque;
 
+                let copy_user_message_group: SharedString =
+                    format!("copy_user_message_{entry_ix}").into();
                 let is_subagent = self.is_subagent();
                 let can_rewind = self
                     .thread
@@ -7413,6 +7415,7 @@ impl ThreadView {
 
                 v_flex()
                     .id(("user_message", entry_ix))
+                    .group(copy_user_message_group.clone())
                     .map(|this| {
                         if is_first_indented {
                             this.pt_0p5()
@@ -7461,6 +7464,44 @@ impl ThreadView {
                                     .text_xs()
                                     .child(editor.clone().into_any_element())
                             )
+                            .when(!editor_focus, |this| {
+                                this.child(
+                                    h_flex()
+                                        .absolute()
+                                        .top_neg_3p5()
+                                        .right_3()
+                                        .rounded_sm()
+                                        .border_1()
+                                        .border_color(cx.theme().colors().border)
+                                        .bg(cx.theme().colors().editor_background)
+                                        .overflow_hidden()
+                                        .visible_on_hover(copy_user_message_group)
+                                        .debug_selector(move || {
+                                            format!("copy-user-message-{entry_ix}")
+                                        })
+                                        .child(
+                                            IconButton::new(
+                                                ("copy_user_message", entry_ix),
+                                                IconName::Copy,
+                                            )
+                                            .icon_size(IconSize::XSmall)
+                                            .icon_color(Color::Muted)
+                                            .tooltip(Tooltip::text("Copy This User Message"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(AgentThreadEntry::UserMessage(
+                                                    message,
+                                                )) = this.thread.read(cx).entries().get(entry_ix)
+                                                {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(
+                                                            message.content.to_markdown(cx),
+                                                        ),
+                                                    );
+                                                }
+                                            })),
+                                        ),
+                                )
+                            })
                             .when(editor_focus, |this| {
                                 let base_container = h_flex()
                                     .absolute()
