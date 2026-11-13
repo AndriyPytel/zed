@@ -6,8 +6,8 @@ review_by: me
 external_tracking: false
 
 permissions:
-  commit: ask
-  merge_local: ask
+  commit: allow
+  merge_local: allow
   push: deny
   pull_request: deny
   deploy: deny
@@ -15,7 +15,7 @@ permissions:
   external_write: ask
 
 check:
-  - PATH=/opt/homebrew/opt/rustup/bin:$PATH cargo test -p salesforce_ui -p apex_assist
+  - PATH=/opt/homebrew/opt/rustup/bin:$PATH cargo test -p salesforce_ui && PATH=/opt/homebrew/opt/rustup/bin:$PATH cargo test -p apex_assist && PATH=/opt/homebrew/opt/rustup/bin:$PATH cargo check -p zed --tests --features gpui_platform/runtime_shaders
 
 articles:
   glossary: ZED-A-1
