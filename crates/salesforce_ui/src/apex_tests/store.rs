@@ -215,6 +215,17 @@ mod tests {
     }
 
     #[test]
+    fn a_run_without_tests_round_trips_and_an_older_file_without_the_field_loads() {
+        let root = scratch("all-tests");
+        let all_tests = SavedRun { tests: Vec::new(), ..saved("all") };
+        save_saved(&root, &[all_tests.clone()]).unwrap();
+        assert_eq!(load_saved(&root).unwrap(), [all_tests]);
+        std::fs::write(saved_runs_path(&root), r#"{"version":1,"runs":[{"name":"old","org":null,"coverage":false}]}"#).unwrap();
+        assert!(load_saved(&root).unwrap()[0].tests.is_empty());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn arguments_come_from_exactly_the_saved_list() {
         assert_eq!(
             saved("x").args("dev@x.com"),
