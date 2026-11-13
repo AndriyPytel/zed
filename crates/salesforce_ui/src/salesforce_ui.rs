@@ -224,9 +224,7 @@ fn register_transfer_actions(workspace: &mut Workspace) {
         }
     });
     workspace.register_action(|workspace, _: &zed_actions::salesforce::CompareContext, window, cx| {
-        if let Some(path) = scope_modal::active_file_path(workspace, cx) {
-            scope_modal::compare_with_server(workspace, path, window, cx);
-        }
+        scope_modal::compare_active_file(workspace, window, cx);
     });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::DeployPaths, window, cx| {
         scope_modal::deploy_paths(workspace, action.paths.iter().map(PathBuf::from).collect(), window, cx);

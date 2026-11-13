@@ -382,21 +382,25 @@ pub async fn compare_with_server(root: &Path, path: &Path) -> anyhow::Result<Com
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let envelope = run_sf_envelope(&refs, root).await?;
     if envelope["status"].as_i64().unwrap_or(1) != 0 {
-        anyhow::bail!("{}", envelope["message"].as_str().unwrap_or("sf command failed"));
+        anyhow::bail!("{}", crate::sf::envelope_failure(&envelope, ""));
     }
     let retrieved: Vec<PathBuf> = result_files(&envelope).into_iter().map(|(_, file)| file).collect();
+    compare_retrieved(path, &output_dir, retrieved)
+}
+
+fn compare_retrieved(path: &Path, output_dir: &Path, retrieved: Vec<PathBuf>) -> anyhow::Result<Comparison> {
     if retrieved.is_empty() {
         return Ok(Comparison::NotOnServer);
     }
     let pair = retrieved.into_iter().find_map(|file| {
-        let relative = file.strip_prefix(&output_dir).ok()?;
+        let relative = file.strip_prefix(output_dir).ok()?;
         path.ends_with(relative).then(|| (path.to_path_buf(), file))
     });
-    Ok(match pair {
-        Some((local, server)) if std::fs::read(&local).ok() == std::fs::read(&server).ok() => Comparison::Identical,
-        Some((local, server)) => Comparison::Differs(local, server),
-        None => Comparison::NotOnServer,
-    })
+    match pair {
+        Some((local, server)) if std::fs::read(&local).ok() == std::fs::read(&server).ok() => Ok(Comparison::Identical),
+        Some((local, server)) => Ok(Comparison::Differs(local, server)),
+        None => anyhow::bail!("Retrieved files do not match {}", path.display()),
+    }
 }
 
 pub async fn run_job(job: Job, root: PathBuf) -> JobOutput {
@@ -663,5 +667,29 @@ mod tests {
         assert_eq!(plan.unchanged, 1);
         assert_eq!(plan.added.len(), 1);
         assert!(added_exists);
+    }
+
+    #[test]
+    fn compare_tells_a_missing_component_from_unmatched_files() {
+        let root = std::env::temp_dir().join(format!("zed-sf-compare-{}", std::process::id()));
+        let output = root.join(".sf/zed-merge");
+        let local = root.join("force-app/main/default/classes/A.cls");
+        let server = output.join("classes/A.cls");
+        for (file, body) in [(&local, "same"), (&server, "same")] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, body).unwrap();
+        }
+        let missing = compare_retrieved(&local, &output, Vec::new());
+        let identical = compare_retrieved(&local, &output, vec![server.clone()]);
+        std::fs::write(&server, "changed").unwrap();
+        let differs = compare_retrieved(&local, &output, vec![server.clone()]);
+        let other = root.join("force-app/main/default/classes/B.cls");
+        let unmatched = compare_retrieved(&other, &output, vec![server]);
+        std::fs::remove_dir_all(&root).ok();
+        assert!(matches!(missing, Ok(Comparison::NotOnServer)));
+        assert!(matches!(identical, Ok(Comparison::Identical)));
+        assert!(matches!(differs, Ok(Comparison::Differs(..))));
+        let error = unmatched.err().unwrap().to_string();
+        assert!(error.starts_with("Retrieved files do not match") && error.contains("B.cls"), "{error}");
     }
 }
