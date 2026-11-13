@@ -38,6 +38,7 @@ struct SoqlTab {
 
 pub struct SoqlQueryPanel {
     project: Entity<Project>,
+    workspace: WeakEntity<Workspace>,
     tabs: Vec<SoqlTab>,
     active: usize,
     next_id: usize,
@@ -74,6 +75,7 @@ impl SoqlQueryPanel {
         });
         let mut this = Self {
             project,
+            workspace: workspace.weak_handle(),
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
@@ -126,7 +128,7 @@ impl SoqlQueryPanel {
         let results = cx.new(|cx| ResultsTable::new(true, cx).with_id_links());
         let links = cx.subscribe(&results, |this, _, event, cx| {
             if let ResultsEvent::OpenId(id) = event {
-                crate::open_org::open_record(&this.org, &this.project, id, cx);
+                crate::open_org::open_record(&this.org, &this.project, this.workspace.clone(), id, cx);
             }
         });
         self.tabs.push(SoqlTab {

@@ -12,7 +12,7 @@ use crate::log_analyzer::parse_log_body;
 use crate::log_view::LogView;
 use crate::org::load_orgs;
 use crate::panel_kit::{splitter, working_directory};
-use crate::sf::{parse_envelope, run_sf, sf_path};
+use crate::sf::{parse_test_envelope, run_sf, sf_path};
 use crate::transfer::{DeployOptions, Job, run_job};
 use chrono::{DateTime, Duration, Utc};
 use collections::{HashMap, HashSet};
@@ -62,7 +62,19 @@ struct Run {
     test_run_id: Option<String>,
     results: Vec<TestResult>,
     logs: HashMap<String, String>,
+    trace_error: Option<String>,
     task: Option<Task<()>>,
+}
+
+fn run_pane_text(state: &RunState, summary: &str, trace_error: Option<&str>) -> (String, bool) {
+    let (text, is_error) = match state {
+        RunState::Failed(message) | RunState::DeployFailed(message) => (message.as_str(), true),
+        _ => (summary, false),
+    };
+    match trace_error {
+        Some(error) => (format!("{text}\n\nTrace flag setup failed: {error}"), true),
+        None => (text.to_string(), is_error),
+    }
 }
 
 impl Run {
@@ -227,6 +239,7 @@ impl TestsPanel {
             test_run_id: None,
             results: Vec::new(),
             logs: HashMap::default(),
+            trace_error: None,
             task: None,
         });
         self.select(Selected::Run(index), window, cx);
@@ -319,7 +332,14 @@ impl TestsPanel {
         let since: DateTime<Utc> = Utc::now() - Duration::minutes(1);
         let flag = {
             let (cwd, username) = (cwd.clone(), org.username.clone());
-            cx.background_spawn(async move { start_trace(profile, &username, &cwd).await }).await.log_err()
+            cx.background_spawn(async move { start_trace(profile, &username, &cwd).await }).await
+        };
+        let flag = match flag {
+            Ok(flag) => Some(flag),
+            Err(error) => {
+                this.update(cx, |this, _| this.runs[index].trace_error = Some(error.to_string())).log_err();
+                None
+            }
         };
         let result = Self::run_cli(this, index, config, &org.username, cwd, cx).await;
         let mut parsed = match result {
@@ -376,7 +396,7 @@ impl TestsPanel {
             .background_spawn(async move { child.output().await })
             .await
             .map_err(|error| error.to_string())?;
-        let result = parse_envelope(&output.stdout, &String::from_utf8_lossy(&output.stderr)).map_err(|error| error.to_string())?;
+        let result = parse_test_envelope(&output.stdout, &String::from_utf8_lossy(&output.stderr)).map_err(|error| error.to_string())?;
         Ok(super::parse_run(&result))
     }
 
@@ -458,6 +478,7 @@ impl TestsPanel {
                             test_run_id: None,
                             results: Vec::new(),
                             logs: HashMap::default(),
+                            trace_error: None,
                             task: None,
                         });
                         this.select(Selected::Run(index), window, cx);
@@ -605,10 +626,13 @@ impl TestsPanel {
                 self.open_log(selected.run(), result, window, cx);
             }
             _ => {
-                let (state, summary) = (run.state.clone(), run.summary());
-                self.log.update(cx, |log, cx| match state {
-                    RunState::Failed(message) | RunState::DeployFailed(message) => log.set_error(&message, window, cx),
-                    _ => log.set_message(&summary, window, cx),
+                let (text, is_error) = run_pane_text(&run.state, &run.summary(), run.trace_error.as_deref());
+                self.log.update(cx, |log, cx| {
+                    if is_error {
+                        log.set_error(&text, window, cx);
+                    } else {
+                        log.set_message(&text, window, cx);
+                    }
                 });
             }
         }
@@ -1032,5 +1056,30 @@ impl Panel for TestsPanel {
 
     fn activation_focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_trace_setup_is_added_to_the_failed_run_text() {
+        let (text, is_error) =
+            run_pane_text(&RunState::Failed("expired access/refresh token".into()), "Failed to run", Some("no access"));
+        assert_eq!(text, "expired access/refresh token\n\nTrace flag setup failed: no access");
+        assert!(is_error);
+    }
+
+    #[test]
+    fn a_finished_run_shows_its_failed_trace_setup() {
+        let (text, is_error) = run_pane_text(&RunState::Finished, "3/4 passed", Some("no access"));
+        assert_eq!(text, "3/4 passed\n\nTrace flag setup failed: no access");
+        assert!(is_error);
+    }
+
+    #[test]
+    fn a_run_without_trace_failure_shows_only_its_summary() {
+        assert_eq!(run_pane_text(&RunState::Finished, "3/4 passed", None), ("3/4 passed".to_string(), false));
     }
 }

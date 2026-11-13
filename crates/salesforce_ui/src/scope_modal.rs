@@ -157,6 +157,28 @@ pub fn start_job_then(
 
 struct CompareToast;
 
+pub fn compare_active_file(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    match active_file_path(workspace, cx) {
+        Some(path) => compare_with_server(workspace, path, window, cx),
+        None => workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), "Open a file to compare"), cx),
+    }
+}
+
+fn open_diff(server: PathBuf, local: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    let weak = cx.entity().downgrade();
+    let opened = FileDiffView::open(server, local, None, weak, window, cx);
+    cx.spawn(async move |workspace, cx| {
+        if let Err(error) = opened.await {
+            workspace
+                .update(cx, |workspace, cx| {
+                    workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), error.to_string()), cx)
+                })
+                .log_err();
+        }
+    })
+    .detach();
+}
+
 pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
     let root = working_directory(workspace.project(), cx);
     let weak = cx.entity().downgrade();
@@ -165,17 +187,17 @@ pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mu
             .background_spawn(async move { crate::transfer::compare_with_server(&root, &path).await })
             .await;
         weak.update_in(cx, |workspace, window, cx| {
-            let message = match outcome {
+            let (message, autohide) = match outcome {
                 Ok(Comparison::Differs(local, server)) => {
-                    let weak = cx.entity().downgrade();
-                    FileDiffView::open(server, local, None, weak, window, cx).detach_and_log_err(cx);
+                    open_diff(server, local, window, cx);
                     return;
                 }
-                Ok(Comparison::Identical) => "Identical to server".to_string(),
-                Ok(Comparison::NotOnServer) => "Not on server".to_string(),
-                Err(error) => error.to_string(),
+                Ok(Comparison::Identical) => ("Identical to server".to_string(), true),
+                Ok(Comparison::NotOnServer) => ("Not on server".to_string(), true),
+                Err(error) => (error.to_string(), false),
             };
-            workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), message).autohide(), cx);
+            let toast = Toast::new(NotificationId::unique::<CompareToast>(), message);
+            workspace.show_toast(if autohide { toast.autohide() } else { toast }, cx);
         })
         .log_err();
     })

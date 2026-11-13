@@ -649,6 +649,36 @@ mod tests {
     }
 
     #[test]
+    fn a_run_with_failing_tests_is_finished_with_results() {
+        let envelope = fixture("apex_test_run_real_fail");
+        let result = crate::sf::parse_test_envelope(envelope.to_string().as_bytes(), "").unwrap();
+        let results = parse_run(&result).results;
+        assert_eq!(results.len(), 4);
+        assert_eq!(results.iter().filter(|result| !result.outcome.passed()).count(), 1);
+    }
+
+    #[test]
+    fn a_failing_coverage_run_keeps_its_results_and_coverage() {
+        let envelope = fixture("apex_test_run_real_coverage");
+        let result = crate::sf::parse_test_envelope(envelope.to_string().as_bytes(), "").unwrap();
+        assert!(!parse_run(&result).results.is_empty());
+    }
+
+    #[test]
+    fn an_expired_login_envelope_shows_the_real_error() {
+        let envelope = fixture("apex_test_expired_login");
+        let error = crate::sf::parse_test_envelope(envelope.to_string().as_bytes(), "").unwrap_err();
+        assert!(error.to_string().contains("expired access/refresh token"), "{error}");
+    }
+
+    #[test]
+    fn an_error_envelope_without_a_message_is_not_the_generic_text() {
+        let envelope = fixture("apex_test_error_no_message");
+        let error = crate::sf::parse_test_envelope(envelope.to_string().as_bytes(), "").unwrap_err();
+        assert_eq!(error.to_string(), "UnexpectedError");
+    }
+
+    #[test]
     fn invalid_class_is_a_cli_error_envelope() {
         let envelope = fixture("apex_test_invalid_class");
         let error = crate::sf::parse_envelope(envelope.to_string().as_bytes(), "").unwrap_err();
@@ -755,7 +785,7 @@ mod tests {
 
     #[test]
     fn runs_target_the_named_org_or_the_default() {
-        let org = |alias: Option<&str>, username: &str| Org { alias: alias.map(str::to_string), username: username.into() };
+        let org = |alias: Option<&str>, username: &str| Org { alias: alias.map(str::to_string), username: username.into(), instance_url: None };
         let orgs = OrgList { orgs: vec![org(Some("dev"), "a@x.com"), org(None, "b@x.com")], default: Some(0) };
         assert_eq!(resolve_org(&orgs, None).unwrap().username, "a@x.com");
         assert_eq!(resolve_org(&orgs, Some("b@x.com")).unwrap().username, "b@x.com");

@@ -156,7 +156,7 @@ impl LogAnalyzerPanel {
         let log = cx.new(|cx| LogView::new(window, cx));
         let log_subscription = cx.subscribe(&log, |this, _, event, cx| {
             let LogEvent::OpenId(id) = event;
-            crate::open_org::open_record(&this.org, &this.project, id, cx);
+            crate::open_org::open_record(&this.org, &this.project, this.workspace.clone(), id, cx);
         });
         let levels = cx.new(|cx| LevelsRow::new(0, Layout::Wrapped, preset_levels("Default"), window, cx));
         let levels_subscription = cx.subscribe_in(&levels, window, |this, _, _: &LevelsChanged, window, cx| {
