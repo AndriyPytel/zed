@@ -33,6 +33,7 @@ struct ApexTab {
 
 pub struct AnonymousApexPanel {
     project: Entity<Project>,
+    workspace: WeakEntity<Workspace>,
     tabs: Vec<ApexTab>,
     active: usize,
     next_id: usize,
@@ -64,6 +65,7 @@ impl AnonymousApexPanel {
         });
         let mut this = Self {
             project: workspace.project().clone(),
+            workspace: workspace.weak_handle(),
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
@@ -123,7 +125,7 @@ impl AnonymousApexPanel {
         let log = cx.new(|cx| LogView::new(window, cx));
         let links = cx.subscribe(&log, |this, _, event, cx| {
             let LogEvent::OpenId(id) = event;
-            crate::open_org::open_record(&this.org, &this.project, id, cx);
+            crate::open_org::open_record(&this.org, &this.project, this.workspace.clone(), id, cx);
         });
         let levels = cx.new(|cx| LevelsRow::new(id, Layout::Wrapped, preset_levels("Default"), window, cx));
         self.tabs.push(ApexTab {

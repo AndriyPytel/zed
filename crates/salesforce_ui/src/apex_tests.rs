@@ -785,7 +785,7 @@ mod tests {
 
     #[test]
     fn runs_target_the_named_org_or_the_default() {
-        let org = |alias: Option<&str>, username: &str| Org { alias: alias.map(str::to_string), username: username.into() };
+        let org = |alias: Option<&str>, username: &str| Org { alias: alias.map(str::to_string), username: username.into(), instance_url: None };
         let orgs = OrgList { orgs: vec![org(Some("dev"), "a@x.com"), org(None, "b@x.com")], default: Some(0) };
         assert_eq!(resolve_org(&orgs, None).unwrap().username, "a@x.com");
         assert_eq!(resolve_org(&orgs, Some("b@x.com")).unwrap().username, "b@x.com");

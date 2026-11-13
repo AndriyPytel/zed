@@ -1,4 +1,4 @@
-use crate::open_org::open_in_org;
+use crate::open_org::open_org_page;
 use crate::org::{Org, OrgBroadcast, load_orgs, org_broadcast};
 use crate::panel_kit::working_directory;
 use crate::sf::run_sf;
@@ -9,10 +9,11 @@ use ui::{
     Tooltip, prelude::*,
 };
 use util::{ResultExt, rel_path::RelPath};
-use workspace::{HideStatusItem, StatusItemView, item::ItemHandle};
+use workspace::{HideStatusItem, StatusItemView, Workspace, item::ItemHandle};
 
 pub struct SalesforceStatusItem {
     project: Entity<Project>,
+    workspace: WeakEntity<Workspace>,
     orgs: Vec<Org>,
     default: Option<usize>,
     menu: Entity<ContextMenu>,
@@ -22,10 +23,11 @@ pub struct SalesforceStatusItem {
 }
 
 impl SalesforceStatusItem {
-    pub fn new(project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(project: Entity<Project>, workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let menu = ContextMenu::build(window, cx, |menu, _, _| menu);
         Self {
             project,
+            workspace,
             orgs: Vec::new(),
             default: None,
             menu,
@@ -88,7 +90,7 @@ impl SalesforceStatusItem {
     fn open_in_browser(&self, index: usize, cx: &mut App) {
         if let Some(org) = self.orgs.get(index) {
             let cwd = working_directory(&self.project, cx);
-            open_in_org(org.username.clone(), "/lightning/page/home".into(), cwd, cx).detach_and_log_err(cx);
+            open_org_page(org.clone(), "/lightning/page/home".into(), cwd, self.workspace.clone(), cx);
         }
     }
 

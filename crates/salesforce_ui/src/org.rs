@@ -8,6 +8,7 @@ use std::path::Path;
 pub struct Org {
     pub alias: Option<String>,
     pub username: String,
+    pub instance_url: Option<String>,
 }
 
 impl Org {
@@ -71,6 +72,7 @@ pub fn build_org_list(listed: &Value, target: Option<&str>) -> OrgList {
                 orgs.push(Org {
                     alias: entry["alias"].as_str().map(str::to_string),
                     username: username.to_string(),
+                    instance_url: entry["instanceUrl"].as_str().map(str::to_string),
                 });
             }
         }
@@ -90,7 +92,7 @@ mod tests {
     #[test]
     fn dedupes_and_resolves_default_by_alias() {
         let listed = json!({
-            "nonScratchOrgs": [{"alias": "dev", "username": "a@x.com"}],
+            "nonScratchOrgs": [{"alias": "dev", "username": "a@x.com", "instanceUrl": "https://x.my.salesforce.com"}],
             "devHubs": [{"alias": "dev", "username": "a@x.com"}],
             "sandboxes": [{"username": "b@x.com"}]
         });
@@ -98,6 +100,8 @@ mod tests {
         assert_eq!(list.orgs.len(), 2);
         assert_eq!(list.default, Some(0));
         assert_eq!(list.orgs[0].label(), "DX dev (a@x.com)");
+        assert_eq!(list.orgs[0].instance_url.as_deref(), Some("https://x.my.salesforce.com"));
+        assert_eq!(list.orgs[1].instance_url, None);
         assert_eq!(build_org_list(&listed, None).default, None);
     }
 }
