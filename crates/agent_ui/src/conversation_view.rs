@@ -12187,6 +12187,75 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    async fn test_copy_user_message_button_copies_each_message(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let connection = StubAgentConnection::new();
+        connection.set_next_prompt_updates(vec![acp_v1::SessionUpdate::AgentMessageChunk(
+            acp_v1::ContentChunk::new("Reply".into()),
+        )]);
+        let (conversation_view, cx) =
+            setup_full_size_conversation_and_send(connection.clone(), "first\nsecond line", cx)
+                .await;
+        let thread_view = active_thread(&conversation_view, cx);
+        let thread = thread_view.read_with(cx, |view, _| view.thread.clone());
+        connection.set_next_prompt_updates(vec![acp_v1::SessionUpdate::AgentMessageChunk(
+            acp_v1::ContentChunk::new("Reply".into()),
+        )]);
+        thread
+            .update(cx, |thread, cx| thread.send_raw("another message", cx))
+            .await
+            .expect("second prompt should succeed");
+        cx.run_until_parked();
+
+        let user_message_indices = thread.read_with(cx, |thread, _| {
+            thread
+                .entries()
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| matches!(entry, AgentThreadEntry::UserMessage(_)))
+                .map(|(ix, _)| ix)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(user_message_indices.len(), 2);
+
+        for (entry_ix, expected) in user_message_indices
+            .iter()
+            .zip(["first\nsecond line", "another message"])
+        {
+            let selector: &'static str =
+                Box::leak(format!("copy-user-message-{entry_ix}").into_boxed_str());
+            let button = cx
+                .debug_bounds(selector)
+                .expect("every user message has a copy button");
+            cx.simulate_mouse_move(button.center(), None, gpui::Modifiers::default());
+            cx.run_until_parked();
+            cx.simulate_click(button.center(), gpui::Modifiers::default());
+            assert_eq!(
+                cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+                Some(expected.to_string())
+            );
+        }
+
+        let first_entry_ix = user_message_indices[0];
+        let editor = thread_view.read_with(cx, |view, cx| {
+            view.entry_view_state
+                .read(cx)
+                .entry(first_entry_ix)
+                .and_then(|entry| entry.message_editor())
+                .cloned()
+                .expect("user message editor")
+        });
+        thread_view.update_in(cx, |_, window, cx| {
+            window.focus(&editor.focus_handle(cx), cx);
+        });
+        cx.run_until_parked();
+        let selector: &'static str =
+            Box::leak(format!("copy-user-message-{first_entry_ix}").into_boxed_str());
+        assert!(cx.debug_bounds(selector).is_none());
+    }
+
+    #[gpui::test]
     async fn test_mixed_assistant_content_search_and_copy_preserve_order(cx: &mut TestAppContext) {
         init_test(cx);
 
