@@ -219,7 +219,7 @@ impl TestsPanel {
     }
 
     fn launch(&mut self, config: SavedRun, profile: bool, debug: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if config.tests.is_empty() {
+        if config.is_ad_hoc() && config.tests.is_empty() {
             self.toast("No Apex test classes in the selection".to_string(), cx);
             return;
         }
@@ -402,7 +402,7 @@ impl TestsPanel {
 
     pub fn watch(&mut self, run: SavedRun, cx: &mut Context<Self>) {
         if run.tests.is_empty() {
-            self.toast("No Apex test classes to watch".to_string(), cx);
+            self.toast("Watch needs specific tests: All tests runs cannot be watched".to_string(), cx);
             return;
         }
         self.toast(format!("Watching {}: saving an Apex file deploys it and reruns the tests", selection_label(&run.tests)), cx);

@@ -79,11 +79,14 @@ pub struct ParsedRun {
     pub coverage: Vec<(String, coverage::ClassCoverage)>,
 }
 
-/// `sf apex run test --json --wait N` with classes and methods through `--tests`;
+/// `sf apex run test --json --wait N` with classes and methods through `--tests`, or the org's local tests when the list is empty;
 /// `--synchronous` is not used because it accepts only one class.
 pub fn run_args(tests: &[String], coverage: bool, username: &str) -> Vec<String> {
     let mut args: Vec<String> = ["apex", "run", "test", "--wait"].map(String::from).into();
     args.push(WAIT_MINUTES.to_string());
+    if tests.is_empty() {
+        args.extend(["--test-level".into(), "RunLocalTests".into()]);
+    }
     for test in tests {
         args.push("--tests".into());
         args.push(test.clone());
@@ -374,7 +377,7 @@ pub fn tests_from_paths(paths: &[PathBuf]) -> Vec<String> {
 
 pub fn selection_label(tests: &[String]) -> String {
     match tests {
-        [] => "No tests".to_string(),
+        [] => "All tests".to_string(),
         [one] => one.clone(),
         [first, rest @ ..] => format!("{first} +{}", rest.len()),
     }
@@ -384,16 +387,15 @@ pub fn abort_query(test_run_id: &str) -> String {
     format!("SELECT Id FROM ApexTestQueueItem WHERE ParentJobId = '{test_run_id}' AND Status IN {UNFINISHED}")
 }
 
-/// Unfinished queue items of the classes, newest run first. The `sf` process does not abort the org run on SIGINT (verified on sf 2.145),
+/// Unfinished queue items of the classes (of every class when `tests` is empty), newest run first. The `sf` process does not abort the org run on SIGINT (verified on sf 2.145),
 /// and the run id is only known once `sf` has printed its result.
 pub fn abort_classes_query(tests: &[String]) -> String {
     let mut classes: Vec<&str> = tests.iter().map(|test| test.split('.').next().unwrap_or(test)).collect();
     classes.sort_unstable();
     classes.dedup();
     let names = classes.iter().map(|class| format!("'{class}'")).collect::<Vec<_>>().join(", ");
-    format!(
-        "SELECT Id, ParentJobId FROM ApexTestQueueItem WHERE ApexClass.Name IN ({names}) AND Status IN {UNFINISHED} ORDER BY CreatedDate DESC"
-    )
+    let class_filter = if classes.is_empty() { String::new() } else { format!("ApexClass.Name IN ({names}) AND ") };
+    format!("SELECT Id, ParentJobId FROM ApexTestQueueItem WHERE {class_filter}Status IN {UNFINISHED} ORDER BY CreatedDate DESC")
 }
 
 pub async fn abort_running_classes(tests: &[String], username: &str, cwd: &Path) -> Result<()> {
@@ -539,6 +541,14 @@ mod tests {
         );
         assert!(run_args(&tests, true, "dev@x.com").contains(&"--code-coverage".to_string()));
         assert!(!run_args(&tests, false, "dev@x.com").contains(&"--synchronous".to_string()));
+    }
+
+    #[test]
+    fn an_empty_selection_runs_the_local_tests() {
+        assert_eq!(
+            run_args(&[], false, "dev@x.com"),
+            ["apex", "run", "test", "--wait", "30", "--test-level", "RunLocalTests", "--target-org", "dev@x.com"]
+        );
     }
 
     #[test]
@@ -776,6 +786,14 @@ mod tests {
     }
 
     #[test]
+    fn abort_classes_query_without_tests_has_no_class_filter() {
+        let query = abort_classes_query(&[]);
+        assert!(!query.contains("ApexClass.Name"));
+        assert!(query.contains("WHERE Status IN"));
+        assert!(query.ends_with("ORDER BY CreatedDate DESC"));
+    }
+
+    #[test]
     fn abort_query_targets_unfinished_items_of_the_run() {
         let query = abort_query("707000000000AAA");
         assert!(query.contains("ParentJobId = '707000000000AAA'"));
@@ -796,6 +814,7 @@ mod tests {
 
     #[test]
     fn labels_summarize_a_selection() {
+        assert_eq!(selection_label(&[]), "All tests");
         assert_eq!(selection_label(&["A".into()]), "A");
         assert_eq!(selection_label(&["A".into(), "B".into(), "C".into()]), "A +2");
     }
