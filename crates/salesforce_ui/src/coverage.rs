@@ -145,11 +145,12 @@ pub fn init(cx: &mut App) {
     cx.set_global(CoverageCache::default());
 }
 
-fn root_coverage<'a>(root: &Path, cx: &'a mut App) -> &'a mut RootCoverage {
+// `global_mut` notifies every CoverageCache observer, and editors re-read the cache in theirs.
+fn root_coverage<'a>(root: &Path, cx: &'a mut App) -> &'a RootCoverage {
     if !cx.global::<CoverageCache>().roots.contains_key(root) {
         cx.global_mut::<CoverageCache>().roots.insert(root.to_path_buf(), RootCoverage::load(root));
     }
-    cx.global_mut::<CoverageCache>().roots.get_mut(root).expect("inserted above")
+    cx.global::<CoverageCache>().roots.get(root).expect("inserted above")
 }
 
 fn update(root: &Path, cx: &mut App, change: impl FnOnce(&mut RootCoverage)) -> anyhow::Result<()> {
@@ -359,6 +360,28 @@ mod tests {
         assert_eq!(badge(3, 4).text, "75% (3/4)");
         assert!(badge(3, 4).meets_threshold);
         assert!(!badge(2, 3).meets_threshold);
+    }
+
+    #[gpui::test]
+    fn reading_coverage_does_not_notify_observers(cx: &mut gpui::TestAppContext) {
+        let root = std::env::temp_dir().join(format!("zed_coverage_observers_{}", std::process::id()));
+        let class_path = root.join("A.cls");
+        cx.update(|cx| {
+            init(cx);
+            badge_for(&root, &class_path, false, cx);
+        });
+        cx.run_until_parked();
+        let notifications = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update(|cx| {
+            let notifications = notifications.clone();
+            cx.observe_global::<CoverageCache>(move |_| notifications.set(notifications.get() + 1)).detach();
+        });
+        cx.update(|cx| {
+            badge_for(&root, &class_path, false, cx);
+            badge_for(&root, &root, true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(notifications.get(), 0);
     }
 
     #[test]
