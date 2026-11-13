@@ -57,7 +57,7 @@ pub fn install(
     let links = Rc::new(links);
     window
         .subscribe(editor, cx, move |editor, event: &EditorEvent, window, cx| {
-            if !matches!(event, EditorEvent::SelectionsChanged { local: true }) || !window.modifiers().secondary() {
+            if !matches!(event, EditorEvent::SelectionsChanged { local: true }) || !window.modifiers().secondary(cx) {
                 return;
             }
             let line = editor.update(cx, |editor, cx| {

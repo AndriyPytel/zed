@@ -482,8 +482,8 @@ impl Render for LogView {
             _ if self.error.is_some() => error_pane(&self.error_editor, cx).into_any_element(),
             LogMode::Raw => div()
                 .size_full()
-                .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                    this.modified_click = event.modifiers.secondary();
+                .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.modified_click = event.modifiers.secondary(cx);
                 }))
                 .child(self.editor.clone())
                 .into_any_element(),
