@@ -942,6 +942,18 @@ impl ConversationView {
         cx.notify();
     }
 
+    pub fn navigate_to_root_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root_session_id) = self.root_session_id.clone() else {
+            return;
+        };
+        let root_is_active = self
+            .as_connected()
+            .is_some_and(|connected| connected.active_id.as_ref() == Some(&root_session_id));
+        if !root_is_active {
+            self.navigate_to_thread(root_session_id, window, cx);
+        }
+    }
+
     pub fn set_work_dirs(&mut self, work_dirs: PathList, cx: &mut Context<Self>) {
         if let Some(connected) = self.as_connected() {
             connected.conversation.update(cx, |conversation, cx| {
@@ -2582,7 +2594,7 @@ impl ConversationView {
     /// the parent already owns are never loaded: ACP forbids loading subagent sessions.
     /// Neither is any session where the subagents RFD applies, since a child referenced
     /// there may still be announced, and loading it first would reject the announcement.
-    fn load_subagent_session(
+    pub(crate) fn load_subagent_session(
         &mut self,
         subagent_id: acp_v2::SessionId,
         parent_session_id: acp_v2::SessionId,
@@ -21159,6 +21171,48 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("subagent-titlebar-stop").is_some());
+    }
+
+    #[gpui::test]
+    async fn test_subagent_titlebar_link_returns_to_parent(cx: &mut TestAppContext) {
+        init_test(cx);
+        let connection = StubAgentConnection::new();
+        let (conversation_view, cx) =
+            setup_conversation_view(StubAgentServer::new(connection.clone()), cx).await;
+        add_to_workspace_with_size(conversation_view.clone(), true, cx);
+        let root =
+            active_thread(&conversation_view, cx).read_with(cx, |view, _| view.thread.clone());
+        let root_session_id = root.read_with(cx, |thread, _| thread.session_id().clone());
+        let child = conversation_view.update(cx, |view, cx| {
+            create_test_acp_subagent(
+                root_session_id.clone(),
+                "child",
+                Rc::new(connection.clone()),
+                view.project.clone(),
+                cx,
+            )
+        });
+        root.update(cx, |root, cx| root.register_subagent(child, cx));
+        cx.run_until_parked();
+
+        conversation_view.update_in(cx, |view, window, cx| {
+            view.navigate_to_thread(acp_v2::SessionId::new("child"), window, cx)
+        });
+        cx.run_until_parked();
+        let link = cx
+            .debug_bounds("subagent-titlebar-parent")
+            .expect("the subagent title bar links to the parent");
+
+        cx.simulate_click(link.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            active_thread(&conversation_view, cx).read_with(cx, |view, _| view.session_id.clone()),
+            root_session_id
+        );
+        assert!(
+            cx.debug_bounds("subagent-titlebar-parent").is_none(),
+            "the parent chat has no subagent title bar"
+        );
     }
 
     #[gpui::test]

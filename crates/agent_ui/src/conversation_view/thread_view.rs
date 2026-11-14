@@ -5443,6 +5443,11 @@ impl ThreadView {
         let parent_session_id = self.thread.read(cx).parent_session_id()?.clone();
 
         let server_view = self.server_view.clone();
+        let parent_title = server_view
+            .upgrade()
+            .and_then(|server_view| server_view.read(cx).root_thread(cx))
+            .and_then(|root| root.read(cx).title())
+            .unwrap_or_else(|| "Parent".into());
         let thread = self.thread.clone();
         let is_done = thread.read(cx).status() == ThreadStatus::Idle;
         let is_canceled_or_failed = self.is_subagent_canceled_or_failed(cx);
@@ -5479,9 +5484,35 @@ impl ThreadView {
                                 .flex_1()
                                 .gap_2()
                                 .child(
-                                    Icon::new(IconName::ForwardArrowUp)
-                                        .size(IconSize::Small)
-                                        .color(Color::Muted),
+                                    div()
+                                        .debug_selector(|| "subagent-titlebar-parent".into())
+                                        .child(
+                                            Button::new("parent_thread_link", parent_title)
+                                                .label_size(LabelSize::Small)
+                                                .start_icon(
+                                                    Icon::new(IconName::ArrowLeft)
+                                                        .size(IconSize::XSmall)
+                                                        .color(Color::Muted),
+                                                )
+                                                .tooltip(Tooltip::text("Go to Parent Thread"))
+                                                .on_click({
+                                                    let server_view = server_view.clone();
+                                                    let parent_session_id =
+                                                        parent_session_id.clone();
+                                                    move |_, window, cx| {
+                                                        let _ = server_view.update(
+                                                            cx,
+                                                            |server_view, cx| {
+                                                                server_view.navigate_to_thread(
+                                                                    parent_session_id.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        );
+                                                    }
+                                                }),
+                                        ),
                                 )
                                 .child(self.title_editor.clone())
                                 .when(is_done && is_canceled_or_failed, |this| {
