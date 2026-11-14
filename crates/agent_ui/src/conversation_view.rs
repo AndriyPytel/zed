@@ -14731,7 +14731,7 @@ pub(crate) mod tests {
                     } => forks
                         .borrow_mut()
                         .push((session_id.clone(), content.clone())),
-                    AcpThreadViewEvent::Interacted => {}
+                    AcpThreadViewEvent::Forked { .. } | AcpThreadViewEvent::Interacted => {}
                 }
             })
         });
@@ -14760,6 +14760,60 @@ pub(crate) mod tests {
         assert_eq!(fork_points.len(), 1);
         assert_eq!(fork_points[0].user_message_index, 0);
         assert_eq!(fork_points[0].user_message_count, 1);
+        thread.read_with(cx, |thread, cx| {
+            assert_eq!(
+                thread.entries()[0].to_markdown(cx),
+                "## User\n\noriginal\n\n"
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_fork_from_message_opens_the_forked_session_and_leaves_the_thread_alone(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+
+        let connection = StubAgentConnection::new()
+            .with_supports_truncate(false)
+            .with_fork_before_message(acp_v2::SessionId::new("forked"));
+        let (conversation_view, cx) =
+            setup_conversation_view(StubAgentServer::new(connection.clone()), cx).await;
+        add_to_workspace(conversation_view.clone(), cx);
+        let thread_view = active_thread(&conversation_view, cx);
+        let thread = thread_view.read_with(cx, |view, _| view.thread.clone());
+        thread
+            .update(cx, |thread, cx| {
+                thread.upsert_local_user_message(
+                    ClientUserMessageId::new(),
+                    vec!["original".into()],
+                    cx,
+                )
+            })
+            .expect("user message");
+        cx.run_until_parked();
+
+        let forks = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&thread_view, {
+                let forks = forks.clone();
+                move |_, event: &AcpThreadViewEvent, _| match event {
+                    AcpThreadViewEvent::Forked { session_id } => {
+                        forks.borrow_mut().push(session_id.clone())
+                    }
+                    AcpThreadViewEvent::ForkedForEdit { .. } | AcpThreadViewEvent::Interacted => {}
+                }
+            })
+        });
+
+        thread_view.update_in(cx, |view, window, cx| {
+            view.fork_from_message(0, window, cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(*forks.borrow(), [acp_v2::SessionId::new("forked")]);
+        assert_eq!(connection.fork_whole_session_calls(), 1);
+        assert!(connection.fork_before_message_calls().is_empty());
         thread.read_with(cx, |thread, cx| {
             assert_eq!(
                 thread.entries()[0].to_markdown(cx),

@@ -329,6 +329,10 @@ pub enum AcpThreadViewEvent {
         session_id: acp_v2::SessionId,
         content: Vec<acp_v2::ContentBlock>,
     },
+    /// The session was forked after a message. The fork is a new session that is not shown yet.
+    Forked {
+        session_id: acp_v2::SessionId,
+    },
 }
 
 impl EventEmitter<AcpThreadViewEvent> for ThreadView {}
@@ -2921,6 +2925,25 @@ impl ThreadView {
                     Ok(None) => cx.notify(),
                     Err(error) => this.handle_thread_error(error, cx),
                 }
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
+    pub fn fork_from_message(
+        &mut self,
+        entry_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fork = self
+            .thread
+            .update(cx, |thread, cx| thread.fork_from_user_message(entry_ix, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let forked = fork.await;
+            this.update_in(cx, |this, _window, cx| match forked {
+                Ok(session_id) => cx.emit(AcpThreadViewEvent::Forked { session_id }),
+                Err(error) => this.handle_thread_error(error, cx),
             })
         })
         .detach_and_log_err(cx);
@@ -7460,6 +7483,7 @@ impl ThreadView {
                     .iter()
                     .all(acp_thread::content::can_convert_to_v1);
                 let is_editable = can_rewind && source_is_representable;
+                let can_fork = self.thread.read(cx).can_fork_before_message(cx);
                 let agent_name = if is_subagent {
                     "subagents".into()
                 } else {
@@ -7531,6 +7555,22 @@ impl ThreadView {
                                         .visible_on_hover(copy_user_message_group)
                                         .debug_selector(move || {
                                             format!("copy-user-message-{entry_ix}")
+                                        })
+                                        .when(can_fork, |this| {
+                                            this.child(
+                                                IconButton::new(
+                                                    ("fork_from_message", entry_ix),
+                                                    IconName::GitBranch,
+                                                )
+                                                .icon_size(IconSize::XSmall)
+                                                .icon_color(Color::Muted)
+                                                .tooltip(Tooltip::text("Fork Thread From This Message"))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.fork_from_message(entry_ix, window, cx);
+                                                    },
+                                                )),
+                                            )
                                         })
                                         .child(
                                             IconButton::new(

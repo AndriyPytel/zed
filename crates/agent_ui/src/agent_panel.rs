@@ -1737,11 +1737,11 @@ impl AgentPanel {
         self.set_base_view(thread.into(), focus, window, cx);
     }
 
-    fn open_forked_edit_thread(
+    fn open_forked_thread(
         &mut self,
         agent: Agent,
         session_id: acp_v2::SessionId,
-        edited_message: Vec<acp_v2::ContentBlock>,
+        edited_message: Option<Vec<acp_v2::ContentBlock>>,
         work_dirs: Option<PathList>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1752,8 +1752,8 @@ impl AgentPanel {
             session_id,
             work_dirs,
             None,
-            Some(AgentInitialContent::ContentBlock {
-                blocks: edited_message,
+            edited_message.map(|blocks| AgentInitialContent::ContentBlock {
+                blocks,
                 auto_submit: true,
             }),
             AgentThreadSource::AgentPanel,
@@ -4729,10 +4729,22 @@ impl AgentPanel {
                     } => {
                         let agent = conversation_view.read(cx).agent_key().clone();
                         let work_dirs = view.read(cx).thread.read(cx).work_dirs().cloned();
-                        this.open_forked_edit_thread(
+                        this.open_forked_thread(
                             agent,
                             session_id.clone(),
-                            content.clone(),
+                            Some(content.clone()),
+                            work_dirs,
+                            window,
+                            cx,
+                        );
+                    }
+                    AcpThreadViewEvent::Forked { session_id } => {
+                        let agent = conversation_view.read(cx).agent_key().clone();
+                        let work_dirs = view.read(cx).thread.read(cx).work_dirs().cloned();
+                        this.open_forked_thread(
+                            agent,
+                            session_id.clone(),
+                            None,
                             work_dirs,
                             window,
                             cx,
@@ -12115,6 +12127,46 @@ mod tests {
                 .expect("forked thread view")
         });
         assert!(forked_markdown.contains("edited"), "{forked_markdown}");
+        thread.read_with(&cx, |thread, cx| {
+            assert_eq!(thread.session_id(), &original_session_id);
+            assert!(thread.to_markdown(cx).contains("original"));
+        });
+    }
+
+    #[gpui::test]
+    async fn test_forking_a_message_opens_the_forked_session_beside_the_original(
+        cx: &mut TestAppContext,
+    ) {
+        let (panel, mut cx) = setup_panel(cx).await;
+        let connection = StubAgentConnection::new()
+            .with_supports_load_session(true)
+            .with_supports_truncate(false)
+            .with_fork_before_message(acp_v2::SessionId::new("forked"))
+            .with_agent_id("forking-stub".into())
+            .with_telemetry_id("forking-stub".into());
+        open_thread_with_custom_connection(&panel, connection.clone(), &mut cx);
+        let original_session_id = active_session_id(&panel, &mut cx);
+        let thread_view = panel.read_with(&cx, |panel, cx| {
+            panel
+                .active_conversation_view()
+                .and_then(|view| view.read(cx).active_thread().cloned())
+                .expect("active thread view")
+        });
+        let thread = thread_view.read_with(&cx, |view, _| view.thread.clone());
+        thread.update(&mut cx, |thread, cx| {
+            thread.push_user_content_block(None, "original".into(), cx);
+        });
+        cx.run_until_parked();
+
+        thread_view.update_in(&mut cx, |view, window, cx| {
+            view.fork_from_message(0, window, cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            active_session_id(&panel, &mut cx),
+            acp_v2::SessionId::new("forked")
+        );
         thread.read_with(&cx, |thread, cx| {
             assert_eq!(thread.session_id(), &original_session_id);
             assert!(thread.to_markdown(cx).contains("original"));
