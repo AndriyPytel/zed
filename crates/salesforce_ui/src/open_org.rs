@@ -153,15 +153,22 @@ pub fn is_expired_login(message: &str) -> bool {
     message.contains("expired access/refresh token")
 }
 
-fn login_args(org: &Org) -> Vec<&str> {
+pub fn login_args<'a>(alias: Option<&'a str>, instance_url: Option<&'a str>, set_default: bool) -> Vec<&'a str> {
     let mut args = vec!["org", "login", "web"];
-    if let Some(alias) = &org.alias {
+    if let Some(alias) = alias {
         args.extend(["--alias", alias]);
     }
-    if let Some(url) = &org.instance_url {
+    if let Some(url) = instance_url {
         args.extend(["--instance-url", url]);
     }
+    if set_default {
+        args.push("--set-default");
+    }
     args
+}
+
+pub fn logout_args(target: &str) -> Vec<&str> {
+    vec!["org", "logout", "--target-org", target, "--no-prompt"]
 }
 
 fn show_open_error(workspace: &WeakEntity<Workspace>, org: Org, cwd: PathBuf, message: String, cx: &mut App) {
@@ -183,7 +190,7 @@ fn re_login(org: Org, cwd: PathBuf, workspace: WeakEntity<Workspace>, cx: &mut A
         let outcome = {
             let org = org.clone();
             let cwd = cwd.clone();
-            cx.background_executor().spawn(async move { run_sf(&login_args(&org), &cwd).await }).await
+            cx.background_executor().spawn(async move { run_sf(&login_args(org.alias.as_deref(), org.instance_url.as_deref(), false), &cwd).await }).await
         };
         cx.update(|cx| match outcome {
             Ok(_) => {
@@ -262,11 +269,26 @@ mod tests {
             username: "a@x.com".into(),
             instance_url: url.map(str::to_string),
         };
+        let login = |org: &Org| login_args(org.alias.as_deref(), org.instance_url.as_deref(), false).join(" ");
         assert_eq!(
-            login_args(&org(Some("sbx"), Some("https://x--sbx.sandbox.my.salesforce.com"))),
-            ["org", "login", "web", "--alias", "sbx", "--instance-url", "https://x--sbx.sandbox.my.salesforce.com"]
+            login(&org(Some("sbx"), Some("https://x--sbx.sandbox.my.salesforce.com"))),
+            "org login web --alias sbx --instance-url https://x--sbx.sandbox.my.salesforce.com"
         );
-        assert_eq!(login_args(&org(None, None)), ["org", "login", "web"]);
+        assert_eq!(login(&org(None, None)), "org login web");
+    }
+
+    #[test]
+    fn a_new_login_can_set_the_default_org() {
+        assert_eq!(
+            login_args(Some("new"), Some("https://test.salesforce.com"), true),
+            ["org", "login", "web", "--alias", "new", "--instance-url", "https://test.salesforce.com", "--set-default"]
+        );
+        assert!(!login_args(Some("new"), Some("https://test.salesforce.com"), false).contains(&"--set-default"));
+    }
+
+    #[test]
+    fn logout_skips_the_interactive_prompt() {
+        assert_eq!(logout_args("dev"), ["org", "logout", "--target-org", "dev", "--no-prompt"]);
     }
 
     #[test]
