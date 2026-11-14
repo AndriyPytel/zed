@@ -1047,6 +1047,20 @@ pub mod salesforce {
     #[serde(deny_unknown_fields)]
     pub struct RerunLastTests;
 
+    /// Opens the Salesforce retrieval scope with the given org selected.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct RetrieveFromOrg {
+        pub org: String,
+    }
+
+    /// Opens the Salesforce deployment scope for modified files with the given org selected.
+    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+    #[action(namespace = salesforce, no_json)]
+    pub struct DeployToOrg {
+        pub org: String,
+    }
+
     /// Opens the Salesforce deployment scope for a file or folder.
     #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
     #[action(namespace = salesforce, no_json)]
