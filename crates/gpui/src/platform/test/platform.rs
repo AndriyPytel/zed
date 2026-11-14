@@ -112,6 +112,7 @@ pub(crate) struct TestSystemNotifications {
     pub(crate) delivered: Vec<SystemNotification>,
     pub(crate) dismissed: Vec<SharedString>,
     response_callback: Option<Box<dyn FnMut(SystemNotificationResponse)>>,
+    authorization_denied_callback: Option<Box<dyn FnMut()>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -463,6 +464,22 @@ impl TestPlatform {
                 .get_or_insert(callback);
         }
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_system_notification_authorization_denied(&self) {
+        let callback = self
+            .system_notifications
+            .borrow_mut()
+            .authorization_denied_callback
+            .take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.system_notifications
+                .borrow_mut()
+                .authorization_denied_callback
+                .get_or_insert(callback);
+        }
+    }
 }
 
 impl Platform for TestPlatform {
@@ -745,6 +762,12 @@ impl Platform for TestPlatform {
         callback: Box<dyn FnMut(SystemNotificationResponse)>,
     ) {
         self.system_notifications.borrow_mut().response_callback = Some(callback);
+    }
+
+    fn on_system_notification_authorization_denied(&self, callback: Box<dyn FnMut()>) {
+        self.system_notifications
+            .borrow_mut()
+            .authorization_denied_callback = Some(callback);
     }
 
     fn set_menus(&self, menus: Vec<crate::Menu>, _keymap: &Keymap) {

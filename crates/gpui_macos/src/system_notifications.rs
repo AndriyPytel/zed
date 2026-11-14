@@ -29,11 +29,20 @@ use objc2_user_notifications::{
 };
 
 type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationResponse)>>>>;
+type AuthorizationDeniedCallback = Rc<RefCell<Option<Box<dyn FnMut()>>>>;
+
+/// Sent from the notification center's arbitrary threads to the main-thread task
+/// that owns the registered callbacks.
+enum NotificationEvent {
+    Response(SystemNotificationResponse),
+    AuthorizationDenied,
+}
 
 pub(crate) struct SystemNotificationState {
     initialized: bool,
     center: Option<NotificationCenter>,
     callback: ResponseCallback,
+    authorization_denied_callback: AuthorizationDeniedCallback,
     _response_task: Option<Task<()>>,
 }
 
@@ -43,6 +52,7 @@ impl SystemNotificationState {
             initialized: false,
             center: None,
             callback: Rc::new(RefCell::new(None)),
+            authorization_denied_callback: Rc::new(RefCell::new(None)),
             _response_task: None,
         }
     }
@@ -70,6 +80,15 @@ impl SystemNotificationState {
         *self.callback.borrow_mut() = Some(callback);
     }
 
+    pub(crate) fn on_authorization_denied(
+        &mut self,
+        executor: &ForegroundExecutor,
+        callback: Box<dyn FnMut()>,
+    ) {
+        self.initialize(executor);
+        *self.authorization_denied_callback.borrow_mut() = Some(callback);
+    }
+
     fn initialize(&mut self, executor: &ForegroundExecutor) {
         if self.initialized {
             return;
@@ -82,18 +101,32 @@ impl SystemNotificationState {
             return;
         }
 
-        // Responses arrive from the delegate on an arbitrary thread; this task
-        // hands them to the registered callback on the main thread.
+        // Events arrive from the notification center on an arbitrary thread; this
+        // task hands them to the registered callbacks on the main thread.
         let callback = self.callback.clone();
+        let authorization_denied_callback = self.authorization_denied_callback.clone();
         self._response_task = Some(executor.spawn(async move {
-            while let Some(response) = receiver.next().await {
+            while let Some(event) = receiver.next().await {
                 // Take the callback out for the call: it may re-enter the
                 // platform (e.g. to dismiss the notification it was told
                 // about) or replace itself.
-                let taken = callback.borrow_mut().take();
-                if let Some(mut taken) = taken {
-                    taken(response);
-                    callback.borrow_mut().get_or_insert(taken);
+                match event {
+                    NotificationEvent::Response(response) => {
+                        let taken = callback.borrow_mut().take();
+                        if let Some(mut taken) = taken {
+                            taken(response);
+                            callback.borrow_mut().get_or_insert(taken);
+                        }
+                    }
+                    NotificationEvent::AuthorizationDenied => {
+                        let taken = authorization_denied_callback.borrow_mut().take();
+                        if let Some(mut taken) = taken {
+                            taken();
+                            authorization_denied_callback
+                                .borrow_mut()
+                                .get_or_insert(taken);
+                        }
+                    }
                 }
             }
         }));
@@ -112,10 +145,11 @@ struct NotificationCenter {
         HashMap<Vec<SystemNotificationAction>, (SharedString, Retained<UNNotificationCategory>)>,
     >,
     authorization_requested: Cell<bool>,
+    events: mpsc::UnboundedSender<NotificationEvent>,
 }
 
 impl NotificationCenter {
-    fn new(sender: mpsc::UnboundedSender<SystemNotificationResponse>) -> Option<Self> {
+    fn new(sender: mpsc::UnboundedSender<NotificationEvent>) -> Option<Self> {
         // `UNUserNotificationCenter` raises `NSInternalInconsistencyException`
         // ("bundleProxyForCurrentProcess is nil"), aborting the process, when
         // the binary isn't part of an app bundle — which is how dev builds run
@@ -127,7 +161,7 @@ impl NotificationCenter {
         }
 
         let center = UNUserNotificationCenter::currentNotificationCenter();
-        let delegate = NotificationResponseDelegate::new(sender);
+        let delegate = NotificationResponseDelegate::new(sender.clone());
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
         Some(Self {
@@ -135,6 +169,7 @@ impl NotificationCenter {
             _delegate: delegate,
             categories: RefCell::new(HashMap::new()),
             authorization_requested: Cell::new(false),
+            events: sender,
         })
     }
 
@@ -142,7 +177,8 @@ impl NotificationCenter {
         if self.authorization_requested.replace(true) {
             return;
         }
-        let completion = RcBlock::new(|granted: Bool, error: *mut NSError| {
+        let events = self.events.clone();
+        let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
             // SAFETY: when non-null, `error` is a valid `NSError` for the
             // duration of the callback.
             if let Some(error) = unsafe { error.as_ref() } {
@@ -151,7 +187,13 @@ impl NotificationCenter {
                     error.localizedDescription()
                 );
             } else if !granted.as_bool() {
-                log::info!("system notification authorization denied");
+                log::warn!(
+                    "system notifications are not allowed for this app: \
+                     enable them in System Settings > Notifications"
+                );
+                events
+                    .unbounded_send(NotificationEvent::AuthorizationDenied)
+                    .ok();
             }
         });
         self.center
@@ -240,7 +282,7 @@ impl NotificationCenter {
 }
 
 struct DelegateIvars {
-    sender: mpsc::UnboundedSender<SystemNotificationResponse>,
+    sender: mpsc::UnboundedSender<NotificationEvent>,
 }
 
 define_class!(
@@ -275,10 +317,10 @@ define_class!(
             };
             self.ivars()
                 .sender
-                .unbounded_send(SystemNotificationResponse {
+                .unbounded_send(NotificationEvent::Response(SystemNotificationResponse {
                     tag: SharedString::from(tag),
                     action_id,
-                })
+                }))
                 .ok();
             completion_handler.call(());
         }
@@ -301,7 +343,7 @@ define_class!(
 );
 
 impl NotificationResponseDelegate {
-    fn new(sender: mpsc::UnboundedSender<SystemNotificationResponse>) -> Retained<Self> {
+    fn new(sender: mpsc::UnboundedSender<NotificationEvent>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(DelegateIvars { sender });
         // SAFETY: `NSObject`'s `init` is its designated initializer.
         unsafe { msg_send![super(this), init] }

@@ -2083,9 +2083,17 @@ impl ConversationView {
                         .read(cx)
                         .report_activity_completion(stop_reason, *activity_duration, cx);
                 }
-                if thread.read(cx).activity_generation() != *activity_generation
-                    || thread.read(cx).foreground_activity() != ForegroundActivity::Idle
-                {
+                if thread.read(cx).activity_generation() != *activity_generation {
+                    log::info!(
+                        "no notification for session {session_id:?}: the agent started new activity before the turn stop was handled"
+                    );
+                    return;
+                }
+                let foreground_activity = thread.read(cx).foreground_activity();
+                if foreground_activity != ForegroundActivity::Idle {
+                    log::info!(
+                        "no notification for session {session_id:?}: the agent is not idle ({foreground_activity:?})"
+                    );
                     return;
                 }
                 if let Some(active) = self.thread_view(&session_id) {
@@ -2177,6 +2185,7 @@ impl ConversationView {
                     return;
                 }
                 if is_subagent {
+                    log::info!("no notification for session {session_id:?}: it is a subagent");
                     return;
                 }
 
@@ -2185,7 +2194,11 @@ impl ConversationView {
                 // Skip notifying when a queued message was just auto-sent: the agent
                 // is not actually idle and a notification here would fire just before the
                 // next turn starts.
-                if !sent_queued_message {
+                if sent_queued_message {
+                    log::info!(
+                        "no notification for session {session_id:?}: a queued message was sent"
+                    );
+                } else {
                     let used_tools = thread.read(cx).used_tools_since_last_user_message();
                     self.notify_with_sound(
                         if used_tools {
@@ -3477,10 +3490,12 @@ impl ConversationView {
         let should_notify = !self.agent_status_visible(window, cx);
 
         if !should_notify {
+            log::info!("no notification: the window is focused and the thread is visible");
             return;
         }
 
         let Some(root_thread) = self.root_thread_view() else {
+            log::info!("no notification: the conversation has no root thread view");
             return;
         };
         let root_thread = root_thread.read(cx).thread.read(cx);
@@ -3506,7 +3521,7 @@ impl ConversationView {
                 );
             }
             NotifyWhenAgentWaiting::Never => {
-                // Don't show anything
+                log::info!("no notification: notify_when_agent_waiting is \"never\"");
             }
         }
     }
@@ -8725,6 +8740,28 @@ pub(crate) mod tests {
             !cx.shown_system_notifications().is_empty(),
             "Expected notification when window is inactive"
         );
+    }
+
+    #[gpui::test]
+    async fn test_toast_when_system_notification_permission_denied(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let (conversation_view, cx) =
+            setup_conversation_view(StubAgentServer::default_response(), cx).await;
+
+        cx.simulate_system_notification_authorization_denied();
+        cx.run_until_parked();
+
+        let workspace = conversation_view
+            .read_with(cx, |view, _| view.workspace.upgrade())
+            .expect("workspace should be alive");
+        workspace.read_with(cx, |workspace, _| {
+            assert!(workspace.has_notification(
+                &workspace::notifications::NotificationId::unique::<
+                    system_notifications::AuthorizationDeniedToast,
+                >()
+            ));
+        });
     }
 
     #[gpui::test]

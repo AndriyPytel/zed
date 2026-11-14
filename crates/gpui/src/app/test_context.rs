@@ -462,6 +462,12 @@ impl TestAppContext {
             .simulate_system_notification_response(response);
     }
 
+    /// Simulates the operating system reporting that system notifications are not allowed.
+    pub fn simulate_system_notification_authorization_denied(&self) {
+        self.test_platform
+            .simulate_system_notification_authorization_denied();
+    }
+
     /// Simulates the user resizing the window to the new size.
     pub fn simulate_window_resize(&self, window_handle: AnyWindowHandle, size: Size<Pixels>) {
         self.test_window(window_handle).simulate_resize(size);
