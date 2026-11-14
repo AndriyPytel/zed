@@ -12010,11 +12010,16 @@ impl ThreadView {
                     cx,
                 )
             } else {
+                let list_state = self.list_state.clone();
                 self.render_markdown(
                     markdown.clone(),
                     MarkdownStyle::themed(MarkdownFont::Agent, window, cx),
                     cx,
                 )
+                .on_details_toggle(move |_window, _cx| {
+                    list_state.pause_following_tail();
+                    list_state.remeasure_items(entry_ix..entry_ix + 1);
+                })
                 .into_any()
             }
         } else if let Some((resource, _)) = content.embedded_resource() {
