@@ -32,6 +32,7 @@ pub enum Clause {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Position {
+    Statement,
     SelectList,
     Fields { filterable: bool },
     Objects,
@@ -261,7 +262,17 @@ pub fn analyze(text: &str, offset: usize, whole_document: bool) -> Option<Contex
     }
 
     let region_select = if whole_document {
-        (0..tokens.len()).find(|&i| query.is_select(i)).filter(|&i| i < boundary)?
+        let select = (0..tokens.len()).find(|&i| query.is_select(i)).filter(|&i| i < boundary);
+        let Some(select) = select else {
+            return (boundary == 0).then(|| Context {
+                position: Position::Statement,
+                object: None,
+                outer_object: None,
+                path: Vec::new(),
+                prefix,
+            });
+        };
+        select
     } else {
         let bracket = stack
             .iter()
@@ -624,6 +635,34 @@ mod tests {
         let context = at("x = [SELECT Id, | \nFROM Account WHERE Name = 'a';\nInteger y = 1;").unwrap();
         assert_eq!(context.object.as_deref(), Some("Account"));
         assert!(at("x = [SELECT Id FROM Account];\nInteger y = |").is_none());
+    }
+
+    #[test]
+    fn soql_file_starts_with_a_statement_keyword() {
+        let context = at_file("|").unwrap();
+        assert_eq!(context.position, Position::Statement);
+        assert_eq!(context.prefix, 0..0);
+        let context = at_file("SEL|").unwrap();
+        assert_eq!(context.position, Position::Statement);
+        assert_eq!(context.prefix, 0..3);
+        assert_eq!(at_file("\n  |").unwrap().position, Position::Statement);
+    }
+
+    #[test]
+    fn soql_file_after_another_statement_or_in_a_string_is_not_a_context() {
+        assert!(at_file("FIND {Acme} RETURNING |").is_none());
+        assert!(at_file("FIND |").is_none());
+        assert!(at_file("SELECT Id FROM Account WHERE Name = 'Ac|").is_none());
+        assert!(at("SEL|").is_none());
+    }
+
+    #[test]
+    fn select_list_without_from_has_no_object() {
+        let context = at_file("SELECT Id, |").unwrap();
+        assert_eq!(context.position, Position::SelectList);
+        assert_eq!(context.object, None);
+        let context = at_file("SELECT Id, Na| FROM Account").unwrap();
+        assert_eq!(context.object.as_deref(), Some("Account"));
     }
 
     #[test]

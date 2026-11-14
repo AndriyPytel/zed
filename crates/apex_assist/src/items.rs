@@ -153,10 +153,30 @@ async fn resolve_object(org: &str, context: &Context, cwd: &Path) -> Result<Stri
     Ok(object)
 }
 
+fn function_items() -> impl Iterator<Item = Item> {
+    FUNCTIONS.iter().map(|f| Item {
+        name: f.to_string(),
+        detail: "function".into(),
+        insert: f.to_string(),
+        kind: ItemKind::Function,
+        sort: format!("3_{}", f.to_ascii_lowercase()),
+        retrigger: f.ends_with('(') && !f.ends_with("()"),
+    })
+}
+
+fn select_list_without_from() -> Vec<Item> {
+    [keyword("FROM", 0), keyword("TYPEOF", 5)].into_iter().chain(function_items()).collect()
+}
+
 pub async fn soql_items(context: &Context, typed: &str, org: &str, cwd: &Path) -> Result<Vec<Item>> {
     let keywords = |words: &[&str]| words.iter().enumerate().map(|(i, w)| keyword(w, i)).collect::<Vec<_>>();
     match &context.position {
         Position::Keywords(words) => Ok(keywords(words)),
+        Position::Statement => Ok(keywords(&["SELECT", "FIND"])),
+        Position::SelectList if context.object.is_none() => {
+            Ok(select_list_without_from())
+        }
+        Position::Fields { .. } if context.object.is_none() => Ok(Vec::new()),
         Position::Nothing | Position::Bind => Ok(Vec::new()),
         Position::Objects => {
             let mut items = Vec::new();
@@ -208,14 +228,7 @@ pub async fn soql_items(context: &Context, typed: &str, org: &str, cwd: &Path) -
                 }
             }
             if context.position == Position::SelectList {
-                items.extend(FUNCTIONS.iter().map(|f| Item {
-                    name: f.to_string(),
-                    detail: "function".into(),
-                    insert: f.to_string(),
-                    kind: ItemKind::Function,
-                    sort: format!("3_{}", f.to_ascii_lowercase()),
-                    retrigger: f.ends_with('(') && !f.ends_with("()"),
-                }));
+                items.extend(function_items());
             }
             Ok(items)
         }
@@ -261,6 +274,36 @@ mod tests {
         let item = relationship_item(&field).unwrap();
         assert_eq!(item.insert, "Owner.");
         assert!(item.retrigger);
+    }
+
+    fn names_at(position: Position, object: Option<&str>) -> Vec<String> {
+        let context = Context {
+            position,
+            object: object.map(str::to_string),
+            outer_object: None,
+            path: Vec::new(),
+            prefix: 0..0,
+        };
+        let items = smol::block_on(soql_items(&context, "", "no-such-org", Path::new("."))).unwrap();
+        items.into_iter().map(|item| item.name).collect()
+    }
+
+    #[test]
+    fn statement_start_offers_select_and_find() {
+        assert_eq!(names_at(Position::Statement, None), vec!["SELECT", "FIND"]);
+    }
+
+    #[test]
+    fn select_list_without_from_offers_keywords_and_functions_not_fields() {
+        let names = names_at(Position::SelectList, None);
+        assert!(names.contains(&"FROM".to_string()));
+        assert!(names.contains(&"COUNT()".to_string()));
+        assert!(names.contains(&"TYPEOF".to_string()));
+    }
+
+    #[test]
+    fn fields_without_from_offer_nothing() {
+        assert!(names_at(Position::Fields { filterable: true }, None).is_empty());
     }
 
     #[test]

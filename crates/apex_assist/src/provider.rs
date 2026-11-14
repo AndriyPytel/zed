@@ -15,6 +15,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use util::ResultExt as _;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Flavour {
@@ -241,6 +242,39 @@ fn is_type_kind(kind: Option<CompletionItemKind>) -> bool {
     )
 }
 
+fn is_variable_kind(kind: Option<CompletionItemKind>) -> bool {
+    matches!(
+        kind,
+        Some(CompletionItemKind::VARIABLE | CompletionItemKind::FIELD | CompletionItemKind::PROPERTY)
+    )
+}
+
+/// After `:` only Apex variables make sense; a standalone SOQL buffer has none.
+fn bind_responses(mut responses: Vec<CompletionResponse>, whole_document: bool) -> Vec<CompletionResponse> {
+    for response in &mut responses {
+        response.completions.retain(|c| {
+            !whole_document
+                && matches!(&c.source, CompletionSource::Lsp { lsp_completion, .. } if is_variable_kind(lsp_completion.kind))
+        });
+    }
+    responses
+}
+
+fn soql_responses(
+    fetched: Result<Vec<Item>>,
+    range: Range<text::Anchor>,
+    server_id: LanguageServerId,
+) -> Vec<CompletionResponse> {
+    let Some(items) = fetched.log_err() else {
+        return Vec::new();
+    };
+    vec![CompletionResponse {
+        completions: items.iter().map(|i| completion(i, range.clone(), server_id)).collect(),
+        display_options: CompletionDisplayOptions::default(),
+        is_incomplete: true,
+    }]
+}
+
 fn dedupe(responses: &mut [CompletionResponse]) {
     let mut seen = std::collections::HashSet::new();
     for response in responses {
@@ -353,6 +387,9 @@ impl CompletionProvider for ApexAssistProvider {
                 snapshot.anchor_before(range.start)..snapshot.anchor_after(range.end)
             };
             let Some(context) = context else {
+                if whole_document {
+                    return Ok(Vec::new());
+                }
                 let line_start = text[..offset].rfind('\n').map_or(0, |n| n + 1);
                 let word_start = text[line_start..offset]
                     .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -418,23 +455,17 @@ impl CompletionProvider for ApexAssistProvider {
                 return Ok(responses);
             };
             if context.position == Position::Bind {
-                return Ok(responses);
+                return Ok(bind_responses(responses, whole_document));
             }
             let server_id = server_id_of(&responses);
             let Some(cwd) = cwd else {
-                return Ok(responses);
+                return Ok(Vec::new());
             };
             let typed = text[context.prefix.start..offset].to_string();
-            let items = match fetch(&context, &typed, forced_org, &cwd).await {
-                Ok(items) => rank::rank(items, &typed),
-                Err(_) => return Ok(responses),
-            };
-            let range = anchors(context.prefix.start..offset);
-            Ok(vec![CompletionResponse {
-                completions: items.iter().map(|i| completion(i, range.clone(), server_id)).collect(),
-                display_options: CompletionDisplayOptions::default(),
-                is_incomplete: true,
-            }])
+            let fetched = fetch(&context, &typed, forced_org, &cwd)
+                .await
+                .map(|items| rank::rank(items, &typed));
+            Ok(soql_responses(fetched, anchors(context.prefix.start..offset), server_id))
         })
     }
 
@@ -561,6 +592,64 @@ mod tests {
     fn generic_arguments_trigger_on_comma_and_angle() {
         assert!(at_end("Map<", false));
         assert!(at_end("Map<String, ", false));
+    }
+
+    fn lsp_response(kinds: &[CompletionItemKind]) -> Vec<CompletionResponse> {
+        let anchor = text::Anchor::min_for_buffer(text::BufferId::new(1).unwrap());
+        let completions = kinds
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| {
+                snippet_completion(&format!("item{index}"), format!("item{index}"), None, *kind, String::new(), anchor..anchor, LanguageServerId(0), false)
+            })
+            .collect();
+        vec![CompletionResponse { completions, display_options: CompletionDisplayOptions::default(), is_incomplete: false }]
+    }
+
+    fn labels(responses: &[CompletionResponse]) -> Vec<String> {
+        responses.iter().flat_map(|r| &r.completions).map(|c| c.new_text.clone()).collect()
+    }
+
+    #[test]
+    fn bind_in_apex_keeps_only_variables_from_the_language_server() {
+        let responses = lsp_response(&[
+            CompletionItemKind::VARIABLE,
+            CompletionItemKind::CLASS,
+            CompletionItemKind::KEYWORD,
+            CompletionItemKind::FIELD,
+            CompletionItemKind::PROPERTY,
+        ]);
+        assert_eq!(labels(&bind_responses(responses, false)), vec!["item0", "item3", "item4"]);
+    }
+
+    #[test]
+    fn bind_in_a_soql_file_keeps_nothing() {
+        let responses = lsp_response(&[CompletionItemKind::VARIABLE]);
+        assert!(labels(&bind_responses(responses, true)).is_empty());
+    }
+
+    #[test]
+    fn failed_lookup_gives_no_completions_instead_of_apex_ones() {
+        let anchor = text::Anchor::min_for_buffer(text::BufferId::new(1).unwrap());
+        let failed = soql_responses(Err(anyhow::anyhow!("no FROM object")), anchor..anchor, LanguageServerId(0));
+        assert!(failed.is_empty());
+    }
+
+    #[test]
+    fn fetched_items_become_one_incomplete_response() {
+        let anchor = text::Anchor::min_for_buffer(text::BufferId::new(1).unwrap());
+        let item = Item {
+            name: "Name".into(),
+            detail: String::new(),
+            insert: "Name".into(),
+            kind: ItemKind::Field,
+            sort: String::new(),
+            retrigger: false,
+        };
+        let responses = soql_responses(Ok(vec![item]), anchor..anchor, LanguageServerId(0));
+        assert_eq!(responses.len(), 1);
+        assert!(responses[0].is_incomplete);
+        assert_eq!(labels(&responses), vec!["Name"]);
     }
 
     #[test]
