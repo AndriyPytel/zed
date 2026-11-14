@@ -77,6 +77,16 @@ fn run_pane_text(state: &RunState, summary: &str, trace_error: Option<&str>) -> 
     }
 }
 
+fn history_labels(entry: &SavedRun) -> (String, String) {
+    let org = entry.org.clone().unwrap_or_default();
+    if entry.is_ad_hoc() {
+        (selection_label(&entry.tests), org)
+    } else {
+        let org = if org.is_empty() { org } else { format!("  {org}") };
+        (entry.name.clone(), format!("{}{org}", selection_label(&entry.tests)))
+    }
+}
+
 impl Run {
     fn title(&self) -> String {
         let label = if self.config.is_ad_hoc() { selection_label(&self.config.tests) } else { self.config.name.clone() };
@@ -866,7 +876,7 @@ impl TestsPanel {
         });
         let history_rows = self.history.iter().enumerate().rev().map(|(position, entry)| {
             let again = entry.clone();
-            let org = entry.org.clone().map(|org| format!("  {org}")).unwrap_or_default();
+            let (title, detail) = history_labels(entry);
             h_flex()
                 .id(("sf-test-history", position))
                 .h(px(26.))
@@ -876,8 +886,8 @@ impl TestsPanel {
                 .items_center()
                 .hover(|style| style.bg(colors.element_hover))
                 .on_click(cx.listener(move |this, _, window, cx| this.start_run(again.clone(), window, cx)))
-                .child(Label::new(entry.name.clone()).single_line())
-                .child(Label::new(format!("{}{org}", selection_label(&entry.tests))).color(Color::Muted).size(LabelSize::Small).single_line())
+                .child(Label::new(title).single_line())
+                .child(Label::new(detail).color(Color::Muted).size(LabelSize::Small).single_line())
         });
         v_flex()
             .id("sf-tests-sidebar")
@@ -967,6 +977,9 @@ impl Render for TestsPanel {
             .child(button("sf-tests-rerun-failed", IconName::RotateCw, "Rerun failed", has_failures).on_click(cx.listener(|this, _, window, cx| this.rerun_failed(window, cx))))
             .child(button("sf-tests-stop", IconName::Stop, "Stop", can_stop).on_click(cx.listener(|this, _, _, cx| this.stop(cx))))
             .child(button("sf-tests-stop-watch", IconName::Eye, "Stop Watch", self.watcher.is_some()).on_click(cx.listener(|this, _, _, cx| this.stop_watch(cx))))
+            .child(button("sf-tests-clear-coverage", IconName::Eraser, "Clear Coverage", true).on_click(cx.listener(|_, _, window, cx| {
+                window.dispatch_action(Box::new(crate::ClearCoverage), cx)
+            })))
             .child(button("sf-tests-clear", IconName::Trash, "Clear", !self.runs.iter().any(|run| run.state == RunState::Running) && !self.runs.is_empty()).on_click(cx.listener(|this, _, _, cx| {
                 this.runs.clear();
                 this.selected = None;
@@ -1081,5 +1094,30 @@ mod tests {
     #[test]
     fn a_run_without_trace_failure_shows_only_its_summary() {
         assert_eq!(run_pane_text(&RunState::Finished, "3/4 passed", None), ("3/4 passed".to_string(), false));
+    }
+
+    fn entry(name: &str, org: Option<&str>, tests: &[&str]) -> SavedRun {
+        SavedRun { name: name.into(), org: org.map(Into::into), tests: tests.iter().map(|test| test.to_string()).collect(), coverage: false }
+    }
+
+    #[test]
+    fn an_ad_hoc_history_row_is_titled_with_the_test_class_and_shows_only_the_org_muted() {
+        let (title, detail) = history_labels(&entry(store::AD_HOC, Some("dev"), &["MyTest"]));
+        assert_eq!(title, "MyTest");
+        assert_eq!(detail, "dev");
+    }
+
+    #[test]
+    fn an_ad_hoc_history_row_never_shows_the_reserved_name() {
+        let (title, detail) = history_labels(&entry(store::AD_HOC, None, &[]));
+        assert_eq!(title, "All tests");
+        assert!(!format!("{title}{detail}").contains("ad hoc"));
+    }
+
+    #[test]
+    fn a_saved_history_row_keeps_its_name_with_the_selection_and_org_muted() {
+        let (title, detail) = history_labels(&entry("Smoke", Some("dev"), &["A", "B"]));
+        assert_eq!(title, "Smoke");
+        assert_eq!(detail, "A +1  dev");
     }
 }

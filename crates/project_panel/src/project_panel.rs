@@ -1310,6 +1310,10 @@ impl ProjectPanel {
                                         }),
                                     )
                                     .action(
+                                        "Clear Coverage",
+                                        Box::new(salesforce_ui::ClearCoverage),
+                                    )
+                                    .action(
                                         "Delete from Server…",
                                         Box::new(zed_actions::salesforce::DeletePath {
                                             path: path.clone(),
