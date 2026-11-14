@@ -319,7 +319,7 @@ impl Focusable for DeploymentsPanel {
 
 impl Render for DeploymentsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_selection = self.selected.is_some();
+        let has_selection = self.selected_definition().is_some();
         let button = |id: &'static str, icon: IconName, tip: &'static str, enabled: bool| {
             IconButton::new(id, icon).icon_size(IconSize::Small).disabled(!enabled).tooltip(Tooltip::text(tip))
         };
