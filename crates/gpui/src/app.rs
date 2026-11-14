@@ -2000,6 +2000,22 @@ impl App {
             }));
     }
 
+    /// Registers the handler invoked when the operating system reports that
+    /// the user has not allowed this application to post system notifications.
+    /// Subsequent registrations replace the handler.
+    pub fn on_system_notification_authorization_denied<F>(&self, mut callback: F)
+    where
+        F: 'static + FnMut(&mut App),
+    {
+        let this = self.this.clone();
+        self.platform
+            .on_system_notification_authorization_denied(Box::new(move || {
+                if let Some(app) = this.upgrade() {
+                    callback(&mut app.borrow_mut());
+                }
+            }));
+    }
+
     /// Returns the full pathname of the current app bundle.
     ///
     /// Returns an error if the app is not being run from a bundle.
