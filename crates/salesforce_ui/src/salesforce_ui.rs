@@ -8,6 +8,7 @@ pub mod levels;
 pub mod log_analyzer;
 pub mod logging;
 pub mod logging_modal;
+mod login_modal;
 pub mod log_parser;
 pub mod log_view;
 pub mod org;

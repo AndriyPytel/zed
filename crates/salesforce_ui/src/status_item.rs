@@ -1,15 +1,18 @@
-use crate::open_org::open_org_page;
+use crate::login_modal::{self, LoginRequest, login_outcome_text};
+use crate::open_org::{logout_args, open_org_page};
 use crate::org::{Org, OrgBroadcast, load_orgs, org_broadcast};
 use crate::panel_kit::working_directory;
 use crate::sf::run_sf;
-use gpui::{App, Context, Entity, IntoElement, Render, WeakEntity, Window};
+use gpui::{App, Context, Entity, IntoElement, PromptLevel, Render, WeakEntity, Window};
 use project::Project;
 use ui::{
     Button, ButtonCommon, ButtonStyle, ContextMenu, ContextMenuEntry, PopoverMenu, PopoverMenuHandle,
     Tooltip, prelude::*,
 };
 use util::{ResultExt, rel_path::RelPath};
-use workspace::{HideStatusItem, StatusItemView, Workspace, item::ItemHandle};
+use workspace::{HideStatusItem, StatusItemView, Toast, Workspace, item::ItemHandle, notifications::NotificationId};
+
+struct OrgAuthToast;
 
 pub struct SalesforceStatusItem {
     project: Entity<Project>,
@@ -20,6 +23,7 @@ pub struct SalesforceStatusItem {
     handle: PopoverMenuHandle<ContextMenu>,
     loading: bool,
     loaded: bool,
+    logging_in: bool,
 }
 
 impl SalesforceStatusItem {
@@ -34,6 +38,7 @@ impl SalesforceStatusItem {
             handle: PopoverMenuHandle::default(),
             loading: false,
             loaded: false,
+            logging_in: false,
         }
     }
 
@@ -94,6 +99,81 @@ impl SalesforceStatusItem {
         }
     }
 
+    fn show_toast(&self, text: String, autohide: bool, cx: &mut Context<Self>) {
+        self.workspace
+            .update(cx, |workspace, cx| {
+                let toast = Toast::new(NotificationId::unique::<OrgAuthToast>(), text);
+                workspace.show_toast(if autohide { toast.autohide() } else { toast }, cx);
+            })
+            .log_err();
+    }
+
+    fn open_login_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.logging_in {
+            return;
+        }
+        let status = cx.entity().downgrade();
+        self.workspace
+            .update(cx, |workspace, cx| login_modal::open(workspace, status, window, cx))
+            .log_err();
+    }
+
+    pub fn log_in(&mut self, request: LoginRequest, window: &mut Window, cx: &mut Context<Self>) {
+        self.logging_in = true;
+        cx.notify();
+        let cwd = working_directory(&self.project, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let alias = request.alias.clone();
+            let set_default = request.set_default;
+            let outcome = cx
+                .background_spawn(async move { run_sf(&request.args(), &cwd).await })
+                .await;
+            let text = login_outcome_text(&outcome, &alias);
+            this.update_in(cx, |this, window, cx| {
+                this.logging_in = false;
+                if let Ok(result) = &outcome {
+                    this.reload(window, cx);
+                    if let Some(username) = result["username"].as_str().filter(|_| set_default) {
+                        org_broadcast(cx).update(cx, |_, cx| cx.emit(OrgBroadcast::DefaultChanged(username.to_string())));
+                    }
+                }
+                this.show_toast(text, outcome.is_ok(), cx);
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
+    fn log_out(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(org) = self.orgs.get(index).cloned() else {
+            return;
+        };
+        let label = org.label();
+        let target = org.alias.clone().unwrap_or_else(|| org.username.clone());
+        let cwd = working_directory(&self.project, cx);
+        let answer = window.prompt(PromptLevel::Warning, &format!("Log out of {label}?"), None, &["Log out", "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await.log_err() != Some(0) {
+                return;
+            }
+            let outcome = cx
+                .background_spawn(async move { run_sf(&logout_args(&target), &cwd).await })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let text = match &outcome {
+                    Ok(_) => format!("Logged out of {label}"),
+                    Err(error) => error.to_string(),
+                };
+                if outcome.is_ok() {
+                    this.reload(window, cx);
+                }
+                this.show_toast(text, outcome.is_ok(), cx);
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
     fn rebuild_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let submenus = org_submenus(&self.orgs, self.default);
@@ -119,6 +199,9 @@ impl SalesforceStatusItem {
                                 OrgAction::OpenInBrowser => {
                                     this.update(cx, |this, cx| this.open_in_browser(index, cx)).ok();
                                 }
+                                OrgAction::LogOut => {
+                                    this.update(cx, |this, cx| this.log_out(index, window, cx)).ok();
+                                }
                                 OrgAction::Retrieve => window.dispatch_action(
                                     Box::new(zed_actions::salesforce::RetrieveFromOrg { org: username.clone() }),
                                     cx,
@@ -138,7 +221,11 @@ impl SalesforceStatusItem {
                 };
             }
             let weak = this.clone();
+            let login = this.clone();
             menu.separator()
+                .entry("Log in to Org…", None, move |window, cx| {
+                    login.update(cx, |this, cx| this.open_login_modal(window, cx)).ok();
+                })
                 .action("Configure Logging…", Box::new(crate::ConfigureLogging))
                 .entry("Refresh", None, move |window, cx| {
                 weak.update(cx, |this, cx| this.reload(window, cx)).ok();
@@ -154,6 +241,7 @@ enum OrgAction {
     OpenInBrowser,
     Retrieve,
     Deploy,
+    LogOut,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -189,10 +277,20 @@ fn org_submenus(orgs: &[Org], default: Option<usize>) -> Vec<OrgSubmenu> {
                     entry(OrgAction::OpenInBrowser, "Open in Browser".into(), IconName::ArrowUpRight),
                     entry(OrgAction::Retrieve, format!("Retrieve from {name}…"), IconName::Download),
                     entry(OrgAction::Deploy, format!("Deploy to {name}…"), IconName::ArrowUp),
+                    entry(OrgAction::LogOut, "Log out".into(), IconName::Exit),
                 ],
             }
         })
         .collect()
+}
+
+fn status_label(logging_in: bool, default: Option<&Org>) -> String {
+    if logging_in {
+        return "Logging in…".to_string();
+    }
+    default
+        .map(|org| org.alias.clone().unwrap_or_else(|| org.username.clone()))
+        .unwrap_or_else(|| "<no org>".to_string())
 }
 
 impl Render for SalesforceStatusItem {
@@ -203,11 +301,7 @@ impl Render for SalesforceStatusItem {
         if !self.loaded && !self.loading {
             self.reload(window, cx);
         }
-        let label = self
-            .default
-            .and_then(|index| self.orgs.get(index))
-            .map(|org| org.alias.clone().unwrap_or_else(|| org.username.clone()))
-            .unwrap_or_else(|| "<no org>".to_string());
+        let label = status_label(self.logging_in, self.default.and_then(|index| self.orgs.get(index)));
         let menu = self.menu.clone();
         PopoverMenu::new("salesforce-org-menu")
             .menu(move |_, _| Some(menu.clone()))
@@ -245,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn every_org_gets_one_submenu_with_four_entries_that_each_have_an_icon() {
+    fn every_org_gets_one_submenu_with_five_entries_that_each_have_an_icon() {
         let submenus = org_submenus(&two_orgs(), Some(0));
         assert_eq!(submenus.len(), 2);
         assert_eq!(submenus[0].label, "DX dev (dev@example.com)");
@@ -254,12 +348,18 @@ mod tests {
             let name = if submenu.label.contains("dev") { "dev" } else { "qa@example.com" };
             assert_eq!(
                 labels,
-                ["Set as Default", "Open in Browser", &format!("Retrieve from {name}…"), &format!("Deploy to {name}…")]
+                [
+                    "Set as Default",
+                    "Open in Browser",
+                    &format!("Retrieve from {name}…"),
+                    &format!("Deploy to {name}…"),
+                    "Log out"
+                ]
             );
             let actions: Vec<OrgAction> = submenu.entries.iter().map(|entry| entry.action).collect();
             assert_eq!(
                 actions,
-                [OrgAction::SetDefault, OrgAction::OpenInBrowser, OrgAction::Retrieve, OrgAction::Deploy]
+                [OrgAction::SetDefault, OrgAction::OpenInBrowser, OrgAction::Retrieve, OrgAction::Deploy, OrgAction::LogOut]
             );
         }
     }
@@ -271,7 +371,21 @@ mod tests {
         assert_eq!(submenus[1].icon, Some(IconName::Check));
         assert!(!submenus[0].entries[0].checked);
         assert!(submenus[1].entries[0].checked);
-        assert!(submenus.iter().flat_map(|submenu| &submenu.entries).skip(1).step_by(4).all(|entry| !entry.checked));
+        assert!(submenus.iter().flat_map(|submenu| &submenu.entries).skip(1).step_by(5).all(|entry| !entry.checked));
+    }
+
+    #[test]
+    fn the_status_item_shows_logging_in_until_sf_exits() {
+        let orgs = two_orgs();
+        assert_eq!(status_label(true, orgs.first()), "Logging in…");
+        assert_eq!(status_label(true, None), "Logging in…");
+        assert_eq!(status_label(false, orgs.first()), "dev");
+        assert_eq!(status_label(false, orgs.get(1)), "qa@example.com");
+    }
+
+    #[test]
+    fn without_a_default_org_the_status_item_shows_no_org() {
+        assert_eq!(status_label(false, None), "<no org>");
     }
 
     #[test]
