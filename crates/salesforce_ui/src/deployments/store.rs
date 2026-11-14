@@ -7,6 +7,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const HISTORY_CAP: usize = 200;
 pub const OUTPUT_CAP: usize = 8000;
 pub const AD_HOC: &str = "(ad hoc)";
+pub const DEPLOY_ON_SAVE: &str = "Deploy on save";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

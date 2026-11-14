@@ -1,6 +1,6 @@
 use crate::login_modal::{self, LoginRequest, login_outcome_text};
 use crate::open_org::{logout_args, open_org_page};
-use crate::org::{Org, OrgBroadcast, load_orgs, org_broadcast};
+use crate::org::{Activities, Org, OrgBroadcast, load_orgs, org_broadcast};
 use crate::panel_kit::working_directory;
 use crate::sf::run_sf;
 use gpui::{App, Context, Entity, IntoElement, PromptLevel, Render, WeakEntity, Window};
@@ -9,6 +9,7 @@ use ui::{
     Button, ButtonCommon, ButtonStyle, ContextMenu, ContextMenuEntry, PopoverMenu, PopoverMenuHandle,
     Tooltip, prelude::*,
 };
+use ui::CommonAnimationExt as _;
 use util::{ResultExt, rel_path::RelPath};
 use workspace::{HideStatusItem, StatusItemView, Toast, Workspace, item::ItemHandle, notifications::NotificationId};
 
@@ -24,11 +25,18 @@ pub struct SalesforceStatusItem {
     loading: bool,
     loaded: bool,
     logging_in: bool,
+    activities: Activities,
+    _subscription: gpui::Subscription,
 }
 
 impl SalesforceStatusItem {
     pub fn new(project: Entity<Project>, workspace: WeakEntity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let menu = ContextMenu::build(window, cx, |menu, _, _| menu);
+        let broadcaster = org_broadcast(cx);
+        let subscription = cx.subscribe(&broadcaster, |this, _, event: &OrgBroadcast, cx| {
+            this.activities.apply(event);
+            cx.notify();
+        });
         Self {
             project,
             workspace,
@@ -39,6 +47,8 @@ impl SalesforceStatusItem {
             loading: false,
             loaded: false,
             logging_in: false,
+            activities: Activities::default(),
+            _subscription: subscription,
         }
     }
 
@@ -300,6 +310,14 @@ impl Render for SalesforceStatusItem {
         }
         if !self.loaded && !self.loading {
             self.reload(window, cx);
+        }
+        if let Some(activity) = self.activities.label() {
+            return h_flex()
+                .gap_1()
+                .px_1()
+                .child(Icon::new(IconName::ArrowCircle).size(IconSize::Small).color(Color::Muted).with_rotate_animation(2))
+                .child(Label::new(format!("{activity}…")).size(LabelSize::Small).color(Color::Muted))
+                .into_any_element();
         }
         let label = status_label(self.logging_in, self.default.and_then(|index| self.orgs.get(index)));
         let menu = self.menu.clone();
