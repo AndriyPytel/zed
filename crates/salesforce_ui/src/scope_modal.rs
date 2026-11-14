@@ -27,7 +27,9 @@ use workspace::{ModalView, Toast, Workspace, notifications::NotificationId};
 
 pub const TEST_LEVELS: [&str; 5] = ["<Default>", "NoTestRun", "RunSpecifiedTests", "RunLocalTests", "RunAllTestsInOrg"];
 const SPECIFIED_TESTS_LEVEL: usize = 2;
-const DISCLOSURE_WIDTH: f32 = 22.;
+const DISCLOSURE_WIDTH: f32 = 16.;
+const ROW_HEIGHT: f32 = 20.;
+const DIALOG_WIDTH: f32 = 860.;
 const CONTENTS: [&str; 4] = ["Custom", "Modified", "All", "Git diff since…"];
 const ALL_CONTENTS: [Contents; 4] = [Contents::Custom, Contents::Modified, Contents::All, Contents::GitDiff];
 
@@ -1010,10 +1012,10 @@ impl ScopeModal {
         };
         h_flex()
             .id(("sf-row", index))
-            .h(px(24.))
+            .h(px(ROW_HEIGHT))
             .w_full()
-            .pl(px(8. + node.depth as f32 * DISCLOSURE_WIDTH))
-            .gap_1p5()
+            .pl(px(row_indent(node.depth)))
+            .gap_1()
             .items_center()
             .child(h_flex().w(px(DISCLOSURE_WIDTH)).flex_none().justify_center().child(disclosure))
             .child(Checkbox::new(("sf-check", index), state).on_click(cx.listener(move |this, _, _, cx| {
@@ -1072,10 +1074,18 @@ impl ScopeModal {
     }
 }
 
+fn row_indent(depth: usize) -> f32 {
+    8. + depth as f32 * DISCLOSURE_WIDTH
+}
+
+fn tree_box_height(row_count: usize, window_height: f32) -> f32 {
+    (row_count.max(3) as f32 * ROW_HEIGHT + 2.).min(window_height * 0.6)
+}
+
 impl Render for ScopeModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.mode;
-        let tree_height = (self.rows.len().max(3) as f32 * 24. + 2.).min(f32::from(window.viewport_size().height) * 0.6);
+        let tree_height = tree_box_height(self.rows.len(), f32::from(window.viewport_size().height));
         let (title, confirm_label) = match mode {
             Mode::Deploy => ("Select Deployment Scope", "Deploy"),
             Mode::Retrieve => ("Select Retrieval Scope", "Retrieve"),
@@ -1095,16 +1105,7 @@ impl Render for ScopeModal {
             options = options
                 .child(Self::option_checkbox("sf-ignore-errors", "Ignore Errors", self.ignore_errors, |this, on| this.ignore_errors = on, cx))
                 .child(Self::option_checkbox("sf-ignore-warnings", "Ignore Warnings", self.ignore_warnings, |this, on| this.ignore_warnings = on, cx))
-                .child(Self::option_checkbox("sf-check-only", "Check Only", self.check_only, |this, on| this.check_only = on, cx))
-                .child(Label::new("Test Level").color(Color::Muted))
-                .child(
-                    DropdownMenu::new("sf-test-level", TEST_LEVELS[self.test_level], self.test_menu.clone())
-                        .style(DropdownStyle::Outlined)
-                        .trigger_size(ButtonSize::Compact),
-                );
-            if self.test_level == SPECIFIED_TESTS_LEVEL {
-                options = options.child(field(&self.tests, 300.));
-            }
+                .child(Self::option_checkbox("sf-check-only", "Check Only", self.check_only, |this, on| this.check_only = on, cx));
         } else {
             options = options
                 .child(Label::new("Source root for unmatched retrieved files:").color(Color::Muted))
@@ -1190,7 +1191,7 @@ impl Render for ScopeModal {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .elevation_3(cx)
-            .w(px(1100.))
+            .w(px(DIALOG_WIDTH))
             .max_w(gpui::relative(0.95))
             .p_3()
             .gap_1()
@@ -1255,6 +1256,27 @@ impl Render for ScopeModal {
                     .into_any_element(),
             ))
             .child(options)
+            .children((mode == Mode::Deploy).then(|| {
+                v_flex()
+                    .gap_1()
+                    .child(labeled(
+                        "Test Level",
+                        DropdownMenu::new("sf-test-level", TEST_LEVELS[self.test_level], self.test_menu.clone())
+                            .style(DropdownStyle::Outlined)
+                            .trigger_size(ButtonSize::Compact)
+                            .into_any_element(),
+                    ))
+                    .children((self.test_level == SPECIFIED_TESTS_LEVEL).then(|| {
+                        div()
+                            .w_full()
+                            .px_2()
+                            .py_0p5()
+                            .border_1()
+                            .border_color(border_color)
+                            .rounded_sm()
+                            .child(self.tests.clone())
+                    }))
+            }))
             .child(toolbar)
             .child(div().h(px(tree_height)).border_1().border_color(border).rounded_sm().child(tree))
             .child(
@@ -1288,5 +1310,40 @@ impl Render for ScopeModal {
                             .child(buttons),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_row_is_20px_high_and_each_level_indents_16px() {
+        assert_eq!(ROW_HEIGHT, 20.);
+        assert_eq!(DISCLOSURE_WIDTH, 16.);
+        assert_eq!(row_indent(0), 8.);
+        assert_eq!(row_indent(2), 40.);
+    }
+
+    #[test]
+    fn the_dialog_is_no_wider_than_860px() {
+        assert!(DIALOG_WIDTH <= 860.);
+    }
+
+    #[test]
+    fn the_tree_box_follows_the_row_count_with_the_row_height() {
+        assert_eq!(tree_box_height(10, 2000.), 10. * ROW_HEIGHT + 2.);
+        assert_eq!(tree_box_height(0, 2000.), 3. * ROW_HEIGHT + 2.);
+    }
+
+    #[test]
+    fn the_tree_box_is_capped_at_60_percent_of_the_window() {
+        assert_eq!(tree_box_height(1000, 500.), 300.);
+    }
+
+    #[test]
+    fn the_same_window_shows_more_rows_than_with_the_old_24px_rows() {
+        let rows_shown = |row_height: f32| (tree_box_height(1000, 800.) - 2.) / row_height;
+        assert!(rows_shown(ROW_HEIGHT) > rows_shown(24.));
     }
 }
