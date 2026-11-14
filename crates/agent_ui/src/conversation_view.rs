@@ -12305,6 +12305,72 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    async fn test_details_toggle_resizes_the_entry_and_copy_keeps_folded_text(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+
+        let reply = "Intro\n\n<details><summary>Logs</summary>\n\n- one\n- two\n- three\n\n</details>\n\nOutro";
+        let connection = StubAgentConnection::new();
+        connection.set_next_prompt_updates(vec![acp_v1::SessionUpdate::AgentMessageChunk(
+            acp_v1::ContentChunk::new(reply.into()),
+        )]);
+        let (conversation_view, cx) =
+            setup_full_size_conversation_and_send(connection, "Show logs", cx).await;
+        let thread_view = active_thread(&conversation_view, cx);
+        let list_state = thread_view.read_with(cx, |view, _| view.list_state.clone());
+        let entry_height = |list_state: &gpui::ListState| {
+            list_state
+                .bounds_for_item(1)
+                .expect("assistant message should be in the viewport")
+                .size
+                .height
+        };
+        let summary_selector = "markdown_details_summary_7";
+
+        let folded_height = entry_height(&list_state);
+        let summary = cx
+            .debug_bounds(summary_selector)
+            .expect("the details summary row should be rendered");
+        cx.simulate_click(summary.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            entry_height(&list_state) > folded_height,
+            "unfolding must grow the list row at once"
+        );
+
+        let summary = cx
+            .debug_bounds(summary_selector)
+            .expect("the details summary row should stay rendered");
+        cx.simulate_click(summary.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(entry_height(&list_state), folded_height);
+
+        let content_bounds = cx
+            .debug_bounds("message-content-1-0-0")
+            .expect("assistant message content should be rendered");
+        let intro_position = content_bounds.origin + gpui::point(px(8.), px(8.));
+        cx.simulate_mouse_down(
+            intro_position,
+            gpui::MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            intro_position,
+            gpui::MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        let copy_response = cx
+            .debug_bounds("MENU_ITEM-Copy This Agent Response")
+            .expect("Copy This Agent Response");
+        cx.simulate_click(copy_response.center(), gpui::Modifiers::default());
+        let copied = cx
+            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .expect("assistant response should be copied");
+        assert_eq!(copied, reply);
+    }
+
+    #[gpui::test]
     async fn test_mixed_assistant_content_search_and_copy_preserve_order(cx: &mut TestAppContext) {
         init_test(cx);
 
