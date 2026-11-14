@@ -1864,14 +1864,7 @@ impl acp_thread::AgentSessionForkBefore for PrimeSessionFork {
         let socket_path = self.socket_path.clone();
         cx.spawn(async move |cx| {
             // The daemon cuts a session in place, so it cuts a copy and the open session stays whole.
-            let copy = connection
-                .send_request(
-                    acp::ForkSessionRequest::new(source_session_id, directories.cwd)
-                        .additional_directories(directories.additional_directories),
-                )
-                .block_task()
-                .await
-                .map_err(map_acp_error)?;
+            let copy = fork_session(&connection, source_session_id, directories).await?;
             let forked_session_id = cx
                 .background_spawn(async move {
                     let mut daemon = prime_daemon::connect(&socket_path).await?;
@@ -1881,6 +1874,41 @@ impl acp_thread::AgentSessionForkBefore for PrimeSessionFork {
             Ok(acp_v2::SessionId::new(forked_session_id))
         })
     }
+
+    fn run_whole_session(
+        &self,
+        work_dirs: PathList,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::SessionId>> {
+        let directories = match session_directories_from_work_dirs(
+            &work_dirs,
+            self.supports_additional_directories,
+        ) {
+            Ok(directories) => directories,
+            Err(error) => return Task::ready(Err(error)),
+        };
+        let connection = self.connection.clone();
+        let source_session_id = acp::SessionId::new(self.session_id.0.clone());
+        cx.spawn(async move |_| {
+            let copy = fork_session(&connection, source_session_id, directories).await?;
+            Ok(acp_v2::SessionId::new(copy.session_id.0))
+        })
+    }
+}
+
+async fn fork_session(
+    connection: &ConnectionTo<Agent>,
+    source_session_id: acp::SessionId,
+    directories: SessionDirectories,
+) -> Result<acp::ForkSessionResponse> {
+    connection
+        .send_request(
+            acp::ForkSessionRequest::new(source_session_id, directories.cwd)
+                .additional_directories(directories.additional_directories),
+        )
+        .block_task()
+        .await
+        .map_err(map_acp_error)
 }
 
 #[cfg(any(test, feature = "test-support"))]

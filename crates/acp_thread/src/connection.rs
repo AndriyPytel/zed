@@ -386,6 +386,13 @@ pub trait AgentSessionForkBefore {
         work_dirs: PathList,
         cx: &mut App,
     ) -> Task<Result<acp_v2::SessionId>>;
+
+    /// Forks the whole session and returns the new session's ID. The source session stays as it is.
+    fn run_whole_session(
+        &self,
+        work_dirs: PathList,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::SessionId>>;
 }
 
 pub trait AgentSessionClientUserMessageIds {
@@ -1071,6 +1078,7 @@ mod test_support {
         supports_truncate: bool,
         fork_before_message_session_id: Option<acp_v2::SessionId>,
         fork_before_message_calls: Arc<Mutex<Vec<ForkPoint>>>,
+        fork_whole_session_calls: Arc<Mutex<usize>>,
         agent_id: AgentId,
         telemetry_id: SharedString,
         prompt_capabilities_rx: watch::Receiver<acp_v2::PromptCapabilities>,
@@ -1124,6 +1132,7 @@ mod test_support {
                 supports_truncate: true,
                 fork_before_message_session_id: None,
                 fork_before_message_calls: Default::default(),
+                fork_whole_session_calls: Default::default(),
                 agent_id: AgentId::new("stub"),
                 telemetry_id: "stub".into(),
                 prompt_capabilities_rx: watch::Receiver::constant(
@@ -1312,6 +1321,10 @@ mod test_support {
 
         pub fn fork_before_message_calls(&self) -> Vec<ForkPoint> {
             self.fork_before_message_calls.lock().clone()
+        }
+
+        pub fn fork_whole_session_calls(&self) -> usize {
+            *self.fork_whole_session_calls.lock()
         }
 
         pub fn with_agent_id(mut self, agent_id: AgentId) -> Self {
@@ -1653,6 +1666,7 @@ mod test_support {
             Some(Rc::new(StubAgentSessionFork {
                 forked_session_id,
                 calls: self.fork_before_message_calls.clone(),
+                whole_session_calls: self.fork_whole_session_calls.clone(),
             }))
         }
 
@@ -1664,6 +1678,7 @@ mod test_support {
     struct StubAgentSessionFork {
         forked_session_id: acp_v2::SessionId,
         calls: Arc<Mutex<Vec<ForkPoint>>>,
+        whole_session_calls: Arc<Mutex<usize>>,
     }
 
     impl AgentSessionForkBefore for StubAgentSessionFork {
@@ -1674,6 +1689,15 @@ mod test_support {
             _cx: &mut App,
         ) -> Task<Result<acp_v2::SessionId>> {
             self.calls.lock().push(point);
+            Task::ready(Ok(self.forked_session_id.clone()))
+        }
+
+        fn run_whole_session(
+            &self,
+            _work_dirs: PathList,
+            _cx: &mut App,
+        ) -> Task<Result<acp_v2::SessionId>> {
+            *self.whole_session_calls.lock() += 1;
             Task::ready(Ok(self.forked_session_id.clone()))
         }
     }

@@ -4397,6 +4397,39 @@ impl AcpThread {
         )
     }
 
+    /// Forks the session keeping the user message at `entry_index` and its answer.
+    /// This thread is not changed.
+    pub fn fork_from_user_message(
+        &self,
+        entry_index: usize,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::SessionId>> {
+        if !matches!(
+            self.entries.get(entry_index),
+            Some(AgentThreadEntry::UserMessage(_))
+        ) {
+            return Task::ready(Err(anyhow!("Entry {entry_index} is not a user message")));
+        }
+        let next_user_message_index = self
+            .entries
+            .iter()
+            .enumerate()
+            .skip(entry_index + 1)
+            .find_map(|(ix, entry)| {
+                matches!(entry, AgentThreadEntry::UserMessage(_)).then_some(ix)
+            });
+        if let Some(next_user_message_index) = next_user_message_index {
+            return self.fork_before_user_message(next_user_message_index, cx);
+        }
+        let Some(fork) = self.connection.fork_before_message(self.session_id(), cx) else {
+            return Task::ready(Err(anyhow!("not supported")));
+        };
+        let Some(work_dirs) = self.work_dirs().cloned() else {
+            return Task::ready(Err(anyhow!("The thread has no working directory")));
+        };
+        fork.run_whole_session(work_dirs, cx)
+    }
+
     pub fn work_dirs(&self) -> Option<&PathList> {
         self.session_info.work_dirs.as_ref()
     }
@@ -21371,6 +21404,7 @@ mod tests {
         supports_truncate: bool,
         supports_fork_before_message: bool,
         fork_calls: Rc<RefCell<Vec<(ForkPoint, PathList)>>>,
+        fork_whole_session_calls: Rc<RefCell<Vec<PathList>>>,
         sessions: Arc<parking_lot::Mutex<HashMap<acp_v2::SessionId, WeakEntity<AcpThread>>>>,
         set_title_calls: Rc<RefCell<Vec<SharedString>>>,
         on_user_message: Option<
@@ -21393,6 +21427,7 @@ mod tests {
                 supports_truncate: true,
                 supports_fork_before_message: false,
                 fork_calls: Default::default(),
+                fork_whole_session_calls: Default::default(),
                 on_user_message: None,
                 sessions: Arc::default(),
                 set_title_calls: Default::default(),
@@ -21545,6 +21580,7 @@ mod tests {
             self.supports_fork_before_message.then(|| {
                 Rc::new(FakeAgentSessionFork {
                     calls: self.fork_calls.clone(),
+                    whole_session_calls: self.fork_whole_session_calls.clone(),
                 }) as Rc<dyn AgentSessionForkBefore>
             })
         }
@@ -21577,6 +21613,7 @@ mod tests {
 
     struct FakeAgentSessionFork {
         calls: Rc<RefCell<Vec<(ForkPoint, PathList)>>>,
+        whole_session_calls: Rc<RefCell<Vec<PathList>>>,
     }
 
     impl AgentSessionForkBefore for FakeAgentSessionFork {
@@ -21588,6 +21625,15 @@ mod tests {
         ) -> Task<Result<acp_v2::SessionId>> {
             self.calls.borrow_mut().push((point, work_dirs));
             Task::ready(Ok(acp_v2::SessionId::new("forked")))
+        }
+
+        fn run_whole_session(
+            &self,
+            work_dirs: PathList,
+            _cx: &mut App,
+        ) -> Task<Result<acp_v2::SessionId>> {
+            self.whole_session_calls.borrow_mut().push(work_dirs);
+            Task::ready(Ok(acp_v2::SessionId::new("forked-whole")))
         }
     }
 
@@ -22322,6 +22368,88 @@ mod tests {
             }
         );
         assert_eq!(calls[0].1, PathList::new(&[Path::new(path!("/test"))]));
+    }
+
+    #[gpui::test]
+    async fn test_fork_from_user_message_keeps_its_answer_by_forking_before_the_next_message(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+
+        let connection = Rc::new(
+            FakeAgentConnection::new()
+                .without_truncate_support()
+                .with_fork_before_message(),
+        );
+        let thread = thread_with_replayed_user_messages(
+            &connection,
+            &[Some("m1"), Some("m2"), Some("m3")],
+            cx,
+        )
+        .await;
+
+        let forked_session_id = thread
+            .update(cx, |thread, cx| thread.fork_from_user_message(2, cx))
+            .await
+            .unwrap();
+
+        assert_eq!(forked_session_id, acp_v2::SessionId::new("forked"));
+        let calls = connection.fork_calls.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].0,
+            ForkPoint {
+                message_id: Some("m3".to_string()),
+                user_message_index: 2,
+                user_message_count: 3,
+            }
+        );
+        assert!(connection.fork_whole_session_calls.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    async fn test_fork_from_last_user_message_forks_the_whole_session(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let connection = Rc::new(
+            FakeAgentConnection::new()
+                .without_truncate_support()
+                .with_fork_before_message(),
+        );
+        let thread =
+            thread_with_replayed_user_messages(&connection, &[Some("m1"), Some("m2")], cx).await;
+
+        let forked_session_id = thread
+            .update(cx, |thread, cx| thread.fork_from_user_message(2, cx))
+            .await
+            .unwrap();
+
+        assert_eq!(forked_session_id, acp_v2::SessionId::new("forked-whole"));
+        assert!(connection.fork_calls.borrow().is_empty());
+        assert_eq!(
+            *connection.fork_whole_session_calls.borrow(),
+            [PathList::new(&[Path::new(path!("/test"))])]
+        );
+    }
+
+    #[gpui::test]
+    async fn test_fork_from_user_message_rejects_non_user_entries(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let connection = Rc::new(
+            FakeAgentConnection::new()
+                .without_truncate_support()
+                .with_fork_before_message(),
+        );
+        let thread = thread_with_replayed_user_messages(&connection, &[Some("m1")], cx).await;
+
+        let result = thread
+            .update(cx, |thread, cx| thread.fork_from_user_message(1, cx))
+            .await;
+
+        assert!(result.is_err());
+        assert!(connection.fork_calls.borrow().is_empty());
+        assert!(connection.fork_whole_session_calls.borrow().is_empty());
     }
 
     #[gpui::test]
