@@ -315,7 +315,7 @@ impl EntryViewState {
             AgentThreadEntry::UserMessage(message) => {
                 let can_rewind = thread
                     .read(cx)
-                    .can_rewind_to(message.client_id.as_ref(), cx);
+                    .can_edit_message(message.client_id.as_ref(), cx);
                 let source_blocks = message.content.source_blocks();
                 let source_version = message.content.source_version();
                 let source_is_representable = source_blocks

@@ -14690,6 +14690,85 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    async fn test_user_message_is_editable_through_fork_before_message(cx: &mut TestAppContext) {
+        let connection = StubAgentConnection::new()
+            .with_supports_truncate(false)
+            .with_fork_before_message(acp_v2::SessionId::new("forked"));
+        assert!(user_message_is_editable(connection, false, cx).await);
+    }
+
+    #[gpui::test]
+    async fn test_regenerate_forks_instead_of_rewinding_the_thread(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let connection = StubAgentConnection::new()
+            .with_supports_truncate(false)
+            .with_fork_before_message(acp_v2::SessionId::new("forked"));
+        let (conversation_view, cx) =
+            setup_conversation_view(StubAgentServer::new(connection.clone()), cx).await;
+        add_to_workspace(conversation_view.clone(), cx);
+        let thread_view = active_thread(&conversation_view, cx);
+        let thread = thread_view.read_with(cx, |view, _| view.thread.clone());
+        thread
+            .update(cx, |thread, cx| {
+                thread.upsert_local_user_message(
+                    ClientUserMessageId::new(),
+                    vec!["original".into()],
+                    cx,
+                )
+            })
+            .expect("user message");
+        cx.run_until_parked();
+
+        let forks = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&thread_view, {
+                let forks = forks.clone();
+                move |_, event: &AcpThreadViewEvent, _| match event {
+                    AcpThreadViewEvent::ForkedForEdit {
+                        session_id,
+                        content,
+                    } => forks
+                        .borrow_mut()
+                        .push((session_id.clone(), content.clone())),
+                    AcpThreadViewEvent::Interacted => {}
+                }
+            })
+        });
+
+        let editor = thread_view.read_with(cx, |view, cx| {
+            view.entry_view_state
+                .read(cx)
+                .entry(0)
+                .and_then(|entry| entry.message_editor())
+                .cloned()
+                .expect("user message editor")
+        });
+        editor.update_in(cx, |editor, window, cx| {
+            editor.set_text("edited", window, cx);
+        });
+        thread_view.update_in(cx, |view, window, cx| {
+            view.regenerate(0, editor.clone(), window, cx);
+        });
+        cx.run_until_parked();
+
+        let forks = forks.borrow();
+        assert_eq!(forks.len(), 1);
+        assert_eq!(forks[0].0, acp_v2::SessionId::new("forked"));
+        assert_eq!(forks[0].1, vec![acp_v2::ContentBlock::from("edited")]);
+        let fork_points = connection.fork_before_message_calls();
+        assert_eq!(fork_points.len(), 1);
+        assert_eq!(fork_points[0].user_message_index, 0);
+        assert_eq!(fork_points[0].user_message_count, 1);
+        thread.read_with(cx, |thread, cx| {
+            assert_eq!(
+                thread.entries()[0].to_markdown(cx),
+                "## User\n\noriginal\n\n"
+            );
+        });
+    }
+
+    #[gpui::test]
     async fn test_subagent_user_message_is_read_only(cx: &mut TestAppContext) {
         assert!(!user_message_is_editable(StubAgentConnection::new(), true, cx).await);
     }

@@ -53,6 +53,7 @@ reqwest_client = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 settings.workspace = true
+smol.workspace = true
 task.workspace = true
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
@@ -62,6 +63,9 @@ uuid.workspace = true
 util.workspace = true
 watch.workspace = true
 zed_credentials_provider.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 client = { workspace = true, features = ["test-support"] }
