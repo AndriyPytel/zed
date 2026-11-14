@@ -4035,7 +4035,10 @@ impl AgentPanel {
                 .cloned()
         });
         if let Some(conversation_view) = conversation_view {
-            self.open_thread_in_center(conversation_view, window, cx);
+            self.open_thread_in_center(conversation_view.clone(), window, cx);
+            conversation_view.update(cx, |view, cx| {
+                view.navigate_to_root_thread(window, cx);
+            });
         }
     }
 
@@ -7674,6 +7677,87 @@ mod tests {
                 "focusing the thread title editor should not close Zen Mode"
             );
         });
+    }
+
+    #[gpui::test]
+    async fn test_opening_parent_thread_in_center_leaves_subagent_chat(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            agent::ThreadStore::init_global(cx);
+            language_model::LanguageModelRegistry::test(cx);
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, [], cx).await;
+        let multi_workspace =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace
+            .read_with(cx, |multi_workspace, _cx| {
+                multi_workspace.workspace().clone()
+            })
+            .unwrap();
+        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
+        cx.simulate_resize(size(px(900.), px(700.)));
+
+        let panel = workspace.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
+            workspace.add_panel(panel.clone(), window, cx);
+            panel
+        });
+        let connection = StubAgentConnection::new().with_supports_load_session(true);
+        open_thread_with_connection(&panel, connection, cx);
+
+        let thread_id = active_thread_id(&panel, cx);
+        let child_session_id = acp_v2::SessionId::new("child");
+        let conversation_view = panel.read_with(cx, |panel, _| {
+            panel
+                .active_conversation_view()
+                .expect("active conversation view")
+                .clone()
+        });
+        let shown_session_id = |cx: &mut VisualTestContext| {
+            conversation_view.read_with(cx, |view, cx| {
+                let thread_view = view.active_thread().expect("active thread");
+                thread_view.read(cx).thread.read(cx).session_id().clone()
+            })
+        };
+        let root_session_id = shown_session_id(cx);
+        conversation_view.update(cx, |view, cx| {
+            view.load_subagent_session(child_session_id.clone(), root_session_id.clone(), cx);
+        });
+        cx.run_until_parked();
+
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_subagent_in_center(thread_id, child_session_id.clone(), window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_session_id(cx), child_session_id);
+
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_thread_in_center_by_id(thread_id, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_session_id(cx), root_session_id);
+
+        let message_editor = conversation_view.read_with(cx, |view, cx| {
+            view.root_thread_view()
+                .expect("root thread view")
+                .read(cx)
+                .message_editor
+                .clone()
+        });
+        message_editor.update_in(cx, |editor, window, cx| {
+            editor.set_text("unsent text", window, cx);
+        });
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_thread_in_center_by_id(thread_id, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_session_id(cx), root_session_id);
+        assert_eq!(
+            message_editor.read_with(cx, |editor, cx| editor.text(cx)),
+            "unsent text"
+        );
     }
 
     #[gpui::test]
