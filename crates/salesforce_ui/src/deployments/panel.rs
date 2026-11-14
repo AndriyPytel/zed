@@ -143,6 +143,7 @@ impl DeploymentsPanel {
             mode: scope_modal::Mode::Deploy,
             contents: scope_modal::Contents::Custom,
             paths: Vec::new(),
+            org: None,
         };
         self.workspace
             .update(cx, |workspace, cx| scope_modal::open(workspace, request, window, cx))

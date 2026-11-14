@@ -51,6 +51,7 @@ pub struct ScopeRequest {
     pub mode: Mode,
     pub contents: Contents,
     pub paths: Vec<PathBuf>,
+    pub org: Option<String>,
 }
 
 pub fn open(workspace: &mut Workspace, request: ScopeRequest, window: &mut Window, cx: &mut Context<Workspace>) {
@@ -69,7 +70,7 @@ pub fn open_definition(
 ) {
     let weak = cx.entity().downgrade();
     let project = workspace.project().clone();
-    let request = ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths: Vec::new() };
+    let request = ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths: Vec::new(), org: None };
     workspace.toggle_modal(window, cx, move |window, cx| {
         ScopeModal::new(weak, project, request, Some(definition), window, cx)
     });
@@ -254,14 +255,14 @@ pub fn active_file_path(workspace: &Workspace, cx: &App) -> Option<PathBuf> {
 pub fn deploy_paths(workspace: &mut Workspace, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Workspace>) {
     match paths.as_slice() {
         [path] if path.is_file() => deploy_file(workspace, path.clone(), window, cx),
-        _ => open(workspace, ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths }, window, cx),
+        _ => open(workspace, ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths, org: None }, window, cx),
     }
 }
 
 pub fn retrieve_paths(workspace: &mut Workspace, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Workspace>) {
     match paths.as_slice() {
         [path] if path.is_file() => retrieve_file(workspace, path.clone(), window, cx),
-        _ => open(workspace, ScopeRequest { mode: Mode::Retrieve, contents: Contents::Custom, paths }, window, cx),
+        _ => open(workspace, ScopeRequest { mode: Mode::Retrieve, contents: Contents::Custom, paths, org: None }, window, cx),
     }
 }
 
@@ -565,6 +566,9 @@ impl ScopeModal {
             _org_subscription: org_subscription,
         };
         this.load_local(request.paths, cx);
+        if let Some(org) = request.org {
+            this.apply_org(org, window, cx);
+        }
         if let Some(definition) = definition {
             this.apply_definition(definition, window, cx);
         }
