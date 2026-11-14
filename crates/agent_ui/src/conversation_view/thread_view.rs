@@ -324,6 +324,11 @@ impl RenderOnce for GeneratingSpinnerElement {
 
 pub enum AcpThreadViewEvent {
     Interacted,
+    /// A message was edited by forking the session before it. The edited content is not sent yet.
+    ForkedForEdit {
+        session_id: acp_v2::SessionId,
+        content: Vec<acp_v2::ContentBlock>,
+    },
 }
 
 impl EventEmitter<AcpThreadViewEvent> for ThreadView {}
@@ -1533,7 +1538,7 @@ impl ThreadView {
         else {
             return false;
         };
-        thread.can_rewind_to(message.client_id.as_ref(), cx)
+        thread.can_edit_message(message.client_id.as_ref(), cx)
             && !message.content.source_blocks().is_empty()
             && message
                 .content
@@ -2809,14 +2814,18 @@ impl ThreadView {
         }
         let thread = self.thread.clone();
 
-        let Some(client_id) = thread.update(cx, |thread, _| {
-            thread
+        let Some(client_id) = thread.update(cx, |thread, cx| {
+            let client_id = thread
                 .entries()
                 .get(entry_ix)?
                 .user_message()?
                 .client_id
-                .clone()
+                .clone()?;
+            thread
+                .can_rewind_to(Some(&client_id), cx)
+                .then_some(client_id)
         }) else {
+            self.fork_edited_message(entry_ix, message_editor, window, cx);
             return;
         };
 
@@ -2869,6 +2878,50 @@ impl ThreadView {
                 thread.activation_focus_handle(cx).focus(window, cx);
             })?;
             anyhow::Ok(())
+        })
+        .detach_and_log_err(cx);
+    }
+
+    fn fork_edited_message(
+        &mut self,
+        entry_ix: usize,
+        message_editor: Entity<MessageEditor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let contents = self.resolve_message_contents(&message_editor, cx);
+        let thread = self.thread.clone();
+        self.is_loading_contents = true;
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let forked = async {
+                let (content, _tracked_buffers) = contents.await?;
+                if content.is_empty() {
+                    return anyhow::Ok(None);
+                }
+                let session_id = thread
+                    .update(cx, |thread, cx| {
+                        thread.fork_before_user_message(entry_ix, cx)
+                    })
+                    .await?;
+                Ok(Some((session_id, content)))
+            }
+            .await;
+            this.update_in(cx, |this, window, cx| {
+                this.is_loading_contents = false;
+                match forked {
+                    Ok(Some((session_id, content))) => {
+                        this.cancel_editing(&Default::default(), window, cx);
+                        cx.emit(AcpThreadViewEvent::ForkedForEdit {
+                            session_id,
+                            content,
+                        });
+                    }
+                    Ok(None) => cx.notify(),
+                    Err(error) => this.handle_thread_error(error, cx),
+                }
+            })
         })
         .detach_and_log_err(cx);
     }
@@ -7400,7 +7453,7 @@ impl ThreadView {
                 let can_rewind = self
                     .thread
                     .read(cx)
-                    .can_rewind_to(message.client_id.as_ref(), cx);
+                    .can_edit_message(message.client_id.as_ref(), cx);
                 let source_is_representable = message
                     .content
                     .source_blocks()
