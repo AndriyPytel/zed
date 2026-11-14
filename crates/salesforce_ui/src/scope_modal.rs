@@ -2,7 +2,7 @@ use crate::inventory::{
     Cache, load_cache, local_components, modified_components, now_secs, package_dirs, save_cache,
     server_components, state_dir, age_label, components_for_paths, changed_since,
 };
-use crate::org::load_orgs;
+use crate::org::{finish_activity, load_orgs, start_activity};
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::scope::{Check, Filters, Key, NodeKind, Status, Tree, classify};
 use crate::panel_kit::working_directory;
@@ -185,11 +185,14 @@ fn open_diff(server: PathBuf, local: PathBuf, window: &mut Window, cx: &mut Cont
 pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
     let root = working_directory(workspace.project(), cx);
     let weak = cx.entity().downgrade();
+    let file = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let activity = start_activity(format!("Comparing {file}"), cx);
     cx.spawn_in(window, async move |_, cx| {
         let outcome = cx
             .background_spawn(async move { crate::transfer::compare_with_server(&root, &path).await })
             .await;
         weak.update_in(cx, |workspace, window, cx| {
+            finish_activity(activity, cx);
             let (message, autohide) = match outcome {
                 Ok(Comparison::Differs(local, server)) => {
                     open_diff(server, local, window, cx);
@@ -271,6 +274,8 @@ struct DeployOnSaveToast;
 pub fn deploy_saved_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
     let root = working_directory(workspace.project(), cx);
     let weak = cx.entity().downgrade();
+    let activity = start_activity(format!("Deploying {}", component_label(&path)), cx);
+    let started_at = now_secs();
     cx.spawn_in(window, async move |_, cx| {
         let started = std::time::Instant::now();
         let outcome = {
@@ -278,38 +283,48 @@ pub fn deploy_saved_file(workspace: &mut Workspace, path: PathBuf, window: &mut 
             cx.background_spawn(async move {
                 let (keys, username) = lookup_component(&root, path).await?;
                 let name = keys.first().map(|(_, name)| name.clone()).unwrap_or_default();
-                let job = Job::Deploy { keys, options: DeployOptions::default(), username };
-                anyhow::Ok((name, run_job(job, root).await))
+                let job = Job::Deploy { keys, options: DeployOptions::default(), username: username.clone() };
+                anyhow::Ok((name, username, run_job(job, root).await))
             })
             .await
         };
         let id = NotificationId::unique::<DeployOnSaveToast>();
-        weak.update(cx, |workspace, cx| match outcome {
-            Ok((name, output)) if output.summary.as_ref().is_some_and(|summary| summary.success) => {
-                let message = format!("Deployed {name} ({:.1}s)", started.elapsed().as_secs_f32());
-                workspace.show_toast(Toast::new(id, message).autohide(), cx);
+        weak.update(cx, |workspace, cx| {
+            finish_activity(activity, cx);
+            match outcome {
+                Ok((name, username, output)) => {
+                    deployments::record_run(&root, store::DEPLOY_ON_SAVE.to_string(), username, false, started_at, &output, cx);
+                    if output.summary.as_ref().is_some_and(|summary| summary.success) {
+                        let message = format!("Deployed {name} ({:.1}s)", started.elapsed().as_secs_f32());
+                        workspace.show_toast(Toast::new(id, message).autohide(), cx);
+                        return;
+                    }
+                    let problem = output
+                        .summary
+                        .as_ref()
+                        .map(|summary| summary.failures.clone())
+                        .filter(|failures| !failures.is_empty())
+                        .unwrap_or_else(|| "see output".to_string());
+                    let text = output.text;
+                    let opener = cx.entity().downgrade();
+                    workspace.show_toast(
+                        Toast::new(id, format!("Deploy of {name} failed: {problem}")).on_click("Open output", move |window, cx| {
+                            show_output(&opener, "Salesforce: Deploy", text.clone(), window, cx);
+                        }),
+                        cx,
+                    );
+                }
+                Err(error) => workspace.show_toast(Toast::new(id, error.to_string()), cx),
             }
-            Ok((name, output)) => {
-                let problem = output
-                    .summary
-                    .as_ref()
-                    .map(|summary| summary.failures.clone())
-                    .filter(|failures| !failures.is_empty())
-                    .unwrap_or_else(|| "see output".to_string());
-                let text = output.text;
-                let opener = cx.entity().downgrade();
-                workspace.show_toast(
-                    Toast::new(id, format!("Deploy of {name} failed: {problem}")).on_click("Open output", move |window, cx| {
-                        show_output(&opener, "Salesforce: Deploy", text.clone(), window, cx);
-                    }),
-                    cx,
-                );
-            }
-            Err(error) => workspace.show_toast(Toast::new(id, error.to_string()), cx),
         })
         .log_err();
     })
     .detach();
+}
+
+fn component_label(path: &std::path::Path) -> String {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    name.split('.').next().unwrap_or_default().to_string()
 }
 
 pub fn retrieve_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
@@ -1320,6 +1335,13 @@ impl Render for ScopeModal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_deploy_on_save_label_names_the_component_without_extensions() {
+        assert_eq!(component_label(std::path::Path::new("/p/classes/Foo.cls")), "Foo");
+        assert_eq!(component_label(std::path::Path::new("/p/classes/Foo.cls-meta.xml")), "Foo");
+        assert_eq!(component_label(std::path::Path::new("/p/lwc/bar/bar.js")), "bar");
+    }
 
     #[test]
     fn a_tree_row_is_20px_high_and_each_level_indents_16px() {
