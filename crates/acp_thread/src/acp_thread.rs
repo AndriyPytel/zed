@@ -4364,11 +4364,9 @@ impl AcpThread {
         entry_index: usize,
         cx: &mut App,
     ) -> Task<Result<acp_v2::SessionId>> {
-        let Some(fork) = self.connection.fork_before_message(self.session_id(), cx) else {
-            return Task::ready(Err(anyhow!("not supported")));
-        };
-        let Some(work_dirs) = self.work_dirs().cloned() else {
-            return Task::ready(Err(anyhow!("The thread has no working directory")));
+        let (fork, work_dirs) = match self.fork_context(entry_index, cx) {
+            Ok(context) => context,
+            Err(error) => return Task::ready(Err(error)),
         };
         let Some(AgentThreadEntry::UserMessage(message)) = self.entries.get(entry_index) else {
             return Task::ready(Err(anyhow!("Entry {entry_index} is not a user message")));
@@ -4404,12 +4402,10 @@ impl AcpThread {
         entry_index: usize,
         cx: &mut App,
     ) -> Task<Result<acp_v2::SessionId>> {
-        if !matches!(
-            self.entries.get(entry_index),
-            Some(AgentThreadEntry::UserMessage(_))
-        ) {
-            return Task::ready(Err(anyhow!("Entry {entry_index} is not a user message")));
-        }
+        let (fork, work_dirs) = match self.fork_context(entry_index, cx) {
+            Ok(context) => context,
+            Err(error) => return Task::ready(Err(error)),
+        };
         let next_user_message_index = self
             .entries
             .iter()
@@ -4421,13 +4417,24 @@ impl AcpThread {
         if let Some(next_user_message_index) = next_user_message_index {
             return self.fork_before_user_message(next_user_message_index, cx);
         }
+        fork.run_whole_session(work_dirs, cx)
+    }
+
+    fn fork_context(
+        &self,
+        entry_index: usize,
+        cx: &App,
+    ) -> Result<(Rc<dyn AgentSessionForkBefore>, PathList)> {
+        let Some(AgentThreadEntry::UserMessage(_)) = self.entries.get(entry_index) else {
+            return Err(anyhow!("Entry {entry_index} is not a user message"));
+        };
         let Some(fork) = self.connection.fork_before_message(self.session_id(), cx) else {
-            return Task::ready(Err(anyhow!("not supported")));
+            return Err(anyhow!("This agent cannot fork a session"));
         };
         let Some(work_dirs) = self.work_dirs().cloned() else {
-            return Task::ready(Err(anyhow!("The thread has no working directory")));
+            return Err(anyhow!("The thread has no working directory"));
         };
-        fork.run_whole_session(work_dirs, cx)
+        Ok((fork, work_dirs))
     }
 
     pub fn work_dirs(&self) -> Option<&PathList> {
