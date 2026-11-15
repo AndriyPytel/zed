@@ -1,6 +1,6 @@
 # ZED-9: fork and edit Prime threads through the Prime daemon
 
-Spike finding. No product code. Proof: `crates/acp_thread/fixtures/prime_fork_proof.py`.
+Spike finding. The ZED-3 epic implemented it: the daemon client is `crates/agent_servers/src/acp/prime_daemon.rs` and the fork is `PrimeSessionFork` in `crates/agent_servers/src/acp/v1.rs`. Proof script: `docs/salesforce/prime_fork_proof.py`.
 Probed against `prime-agent 0.10.2-apytel.2` on a throwaway session dir; no model call was made.
 
 ## Short answer
@@ -48,7 +48,9 @@ A separate `prime-agent --mode rpc` process also has `get_fork_messages` and `fo
 - No auth step was needed for the same user. The wire format was captured by proxying `prime-agent --daemon-socket <proxy> list`.
 - Protocol version 7 and the command names come from the binary, not from documentation. Expect them to change between Prime releases.
 
-## What Zed needs
+## What Zed needed
+
+This is the list the spike produced. The epic implemented it with `prime_daemon.rs` and `PrimeSessionFork` instead of `AgentSessionTruncate`: edit forks the session before the message and opens the fork as a new thread.
 
 Fork (new thread from message N):
 - A "Fork from here" action on user messages. It needs `AcpThread` to expose the Prime `entryId`.
