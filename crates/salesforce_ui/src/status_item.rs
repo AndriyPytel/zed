@@ -84,7 +84,7 @@ impl SalesforceStatusItem {
         let Some(org) = self.orgs.get(index).cloned() else {
             return;
         };
-        let name = org.alias.clone().unwrap_or_else(|| org.username.clone());
+        let name = org.display_name();
         let cwd = working_directory(&self.project, cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
@@ -159,7 +159,7 @@ impl SalesforceStatusItem {
             return;
         };
         let label = org.label();
-        let target = org.alias.clone().unwrap_or_else(|| org.username.clone());
+        let target = org.display_name();
         let cwd = working_directory(&self.project, cx);
         let answer = window.prompt(PromptLevel::Warning, &format!("Log out of {label}?"), None, &["Log out", "Cancel"], cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -204,13 +204,13 @@ impl SalesforceStatusItem {
                             .icon_color(if entry.checked { Color::Accent } else { Color::Muted })
                             .handler(move |window, cx| match action {
                                 OrgAction::SetDefault => {
-                                    this.update(cx, |this, cx| this.make_default(index, window, cx)).ok();
+                                    this.update(cx, |this, cx| this.make_default(index, window, cx)).log_err();
                                 }
                                 OrgAction::OpenInBrowser => {
-                                    this.update(cx, |this, cx| this.open_in_browser(index, cx)).ok();
+                                    this.update(cx, |this, cx| this.open_in_browser(index, cx)).log_err();
                                 }
                                 OrgAction::LogOut => {
-                                    this.update(cx, |this, cx| this.log_out(index, window, cx)).ok();
+                                    this.update(cx, |this, cx| this.log_out(index, window, cx)).log_err();
                                 }
                                 OrgAction::Retrieve => window.dispatch_action(
                                     Box::new(zed_actions::salesforce::RetrieveFromOrg { org: username.clone() }),
@@ -234,11 +234,11 @@ impl SalesforceStatusItem {
             let login = this.clone();
             menu.separator()
                 .entry("Log in to Org…", None, move |window, cx| {
-                    login.update(cx, |this, cx| this.open_login_modal(window, cx)).ok();
+                    login.update(cx, |this, cx| this.open_login_modal(window, cx)).log_err();
                 })
                 .action("Configure Logging…", Box::new(crate::ConfigureLogging))
                 .entry("Refresh", None, move |window, cx| {
-                weak.update(cx, |this, cx| this.reload(window, cx)).ok();
+                weak.update(cx, |this, cx| this.reload(window, cx)).log_err();
             })
         });
         cx.notify();
@@ -274,7 +274,7 @@ fn org_submenus(orgs: &[Org], default: Option<usize>) -> Vec<OrgSubmenu> {
         .enumerate()
         .map(|(index, org)| {
             let is_default = default == Some(index);
-            let name = org.alias.clone().unwrap_or_else(|| org.username.clone());
+            let name = org.display_name();
             let entry = |action, label: String, icon| OrgEntry { action, label, icon, checked: false };
             OrgSubmenu {
                 label: org.label(),
@@ -299,7 +299,7 @@ fn status_label(logging_in: bool, default: Option<&Org>) -> String {
         return "Logging in…".to_string();
     }
     default
-        .map(|org| org.alias.clone().unwrap_or_else(|| org.username.clone()))
+        .map(|org| org.display_name())
         .unwrap_or_else(|| "<no org>".to_string())
 }
 

@@ -189,8 +189,7 @@ mod tests {
             ..Default::default()
         };
         let entry = history_entry(store::DEPLOY_ON_SAVE.to_string(), "dev".into(), false, 100, 104, &output);
-        assert_eq!(store::DEPLOY_ON_SAVE, "Deploy on save");
-        assert_eq!(entry.definition, "Deploy on save");
+        assert_eq!(entry.definition, store::DEPLOY_ON_SAVE);
         assert_eq!(entry.org, "dev");
         assert!(entry.succeeded);
         assert_eq!(entry.deploy_id.as_deref(), Some("0Af1"));

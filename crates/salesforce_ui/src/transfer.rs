@@ -649,7 +649,8 @@ mod tests {
 
     #[test]
     fn merge_plan_diffs_changed_and_adds_unmatched() {
-        let root = std::env::temp_dir().join(format!("zed-sf-merge-{}", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         let local_dir = root.join("force-app/main/default/classes");
         let out = root.join(".sf/zed-merge/classes");
         std::fs::create_dir_all(&local_dir).unwrap();
@@ -662,7 +663,6 @@ mod tests {
         let retrieved: Vec<PathBuf> = ["A.cls", "S.cls", "N.cls"].iter().map(|n| out.join(n)).collect();
         let plan = plan_merge(&root, &["force-app".into()], &root.join(".sf/zed-merge"), &retrieved, "force-app");
         let added_exists = root.join("force-app/main/default/classes/N.cls").exists();
-        std::fs::remove_dir_all(&root).ok();
         assert_eq!(plan.diffs.len(), 1);
         assert_eq!(plan.unchanged, 1);
         assert_eq!(plan.added.len(), 1);
@@ -671,7 +671,8 @@ mod tests {
 
     #[test]
     fn compare_tells_a_missing_component_from_unmatched_files() {
-        let root = std::env::temp_dir().join(format!("zed-sf-compare-{}", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         let output = root.join(".sf/zed-merge");
         let local = root.join("force-app/main/default/classes/A.cls");
         let server = output.join("classes/A.cls");
@@ -685,7 +686,6 @@ mod tests {
         let differs = compare_retrieved(&local, &output, vec![server.clone()]);
         let other = root.join("force-app/main/default/classes/B.cls");
         let unmatched = compare_retrieved(&other, &output, vec![server]);
-        std::fs::remove_dir_all(&root).ok();
         assert!(matches!(missing, Ok(Comparison::NotOnServer)));
         assert!(matches!(identical, Ok(Comparison::Identical)));
         assert!(matches!(differs, Ok(Comparison::Differs(..))));

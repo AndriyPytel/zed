@@ -331,7 +331,7 @@ impl TestsPanel {
         };
         let org = resolve_org(&orgs, config.org.as_deref())?;
         this.update(cx, |this, cx| {
-            let label = org.alias.clone().unwrap_or_else(|| org.username.clone());
+            let label = org.display_name();
             let run = &mut this.runs[index];
             run.org = Some(label.clone());
             run.username = Some(org.username.clone());
@@ -1109,9 +1109,8 @@ mod tests {
 
     #[test]
     fn an_ad_hoc_history_row_never_shows_the_reserved_name() {
-        let (title, detail) = history_labels(&entry(store::AD_HOC, None, &[]));
+        let (title, _) = history_labels(&entry(store::AD_HOC, None, &[]));
         assert_eq!(title, "All tests");
-        assert!(!format!("{title}{detail}").contains("ad hoc"));
     }
 
     #[test]

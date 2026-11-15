@@ -118,7 +118,7 @@ impl AnonymousApexPanel {
             move |cx| {
                 let org = org.upgrade()?;
                 let org = org.read(cx).selected()?;
-                Some(org.alias.clone().unwrap_or_else(|| org.username.clone()))
+                Some(org.display_name())
             },
             cx,
         );

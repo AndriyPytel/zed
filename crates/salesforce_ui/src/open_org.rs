@@ -194,7 +194,7 @@ fn re_login(org: Org, cwd: PathBuf, workspace: WeakEntity<Workspace>, cx: &mut A
         };
         cx.update(|cx| match outcome {
             Ok(_) => {
-                let label = org.alias.clone().unwrap_or_else(|| org.username.clone());
+                let label = org.display_name();
                 workspace
                     .update(cx, |workspace, cx| {
                         let id = NotificationId::unique::<OrgOpenToast>();

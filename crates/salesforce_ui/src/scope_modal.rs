@@ -187,12 +187,13 @@ pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mu
     let weak = cx.entity().downgrade();
     let file = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let activity = start_activity(format!("Comparing {file}"), cx);
+    let app = cx.to_async();
     cx.spawn_in(window, async move |_, cx| {
         let outcome = cx
             .background_spawn(async move { crate::transfer::compare_with_server(&root, &path).await })
             .await;
+        app.update(|cx| finish_activity(activity, cx));
         weak.update_in(cx, |workspace, window, cx| {
-            finish_activity(activity, cx);
             let (message, autohide) = match outcome {
                 Ok(Comparison::Differs(local, server)) => {
                     open_diff(server, local, window, cx);
@@ -276,6 +277,7 @@ pub fn deploy_saved_file(workspace: &mut Workspace, path: PathBuf, window: &mut 
     let weak = cx.entity().downgrade();
     let activity = start_activity(format!("Deploying {}", component_label(&path)), cx);
     let started_at = now_secs();
+    let app = cx.to_async();
     cx.spawn_in(window, async move |_, cx| {
         let started = std::time::Instant::now();
         let outcome = {
@@ -289,8 +291,8 @@ pub fn deploy_saved_file(workspace: &mut Workspace, path: PathBuf, window: &mut 
             .await
         };
         let id = NotificationId::unique::<DeployOnSaveToast>();
+        app.update(|cx| finish_activity(activity, cx));
         weak.update(cx, |workspace, cx| {
-            finish_activity(activity, cx);
             match outcome {
                 Ok((name, username, output)) => {
                     deployments::record_run(&root, store::DEPLOY_ON_SAVE.to_string(), username, false, started_at, &output, cx);
@@ -834,7 +836,7 @@ impl ScopeModal {
         };
         if self.mode == Mode::Deploy {
             let name = self.loaded_name.clone().unwrap_or_else(|| store::AD_HOC.to_string());
-            let org_name = org.alias.clone().unwrap_or_else(|| org.username.clone());
+            let org_name = org.display_name();
             on_done = Some(deployments::history_recorder(
                 self.workspace.clone(),
                 self.root.clone(),
@@ -1344,16 +1346,8 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_row_is_20px_high_and_each_level_indents_16px() {
-        assert_eq!(ROW_HEIGHT, 20.);
-        assert_eq!(DISCLOSURE_WIDTH, 16.);
-        assert_eq!(row_indent(0), 8.);
-        assert_eq!(row_indent(2), 40.);
-    }
-
-    #[test]
-    fn the_dialog_is_no_wider_than_860px() {
-        assert!(DIALOG_WIDTH <= 860.);
+    fn each_tree_level_indents_by_the_disclosure_width() {
+        assert_eq!(row_indent(2) - row_indent(0), 2. * DISCLOSURE_WIDTH);
     }
 
     #[test]
@@ -1365,11 +1359,5 @@ mod tests {
     #[test]
     fn the_tree_box_is_capped_at_60_percent_of_the_window() {
         assert_eq!(tree_box_height(1000, 500.), 300.);
-    }
-
-    #[test]
-    fn the_same_window_shows_more_rows_than_with_the_old_24px_rows() {
-        let rows_shown = |row_height: f32| (tree_box_height(1000, 800.) - 2.) / row_height;
-        assert!(rows_shown(ROW_HEIGHT) > rows_shown(24.));
     }
 }

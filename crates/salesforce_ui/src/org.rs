@@ -12,6 +12,10 @@ pub struct Org {
 }
 
 impl Org {
+    pub fn display_name(&self) -> String {
+        self.alias.clone().unwrap_or_else(|| self.username.clone())
+    }
+
     pub fn label(&self) -> String {
         match &self.alias {
             Some(alias) => format!("DX {alias} ({})", self.username),

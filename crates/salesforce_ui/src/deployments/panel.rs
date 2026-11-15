@@ -30,13 +30,19 @@ const DURATION_WIDTH: f32 = 80.;
 const TEST_COUNT_WIDTH: f32 = 60.;
 const QUICK_WIDTH: f32 = 120.;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Selection {
+    Definition(usize),
+    OnSave,
+}
+
 pub struct DeploymentsPanel {
     workspace: WeakEntity<Workspace>,
     root: PathBuf,
     definitions: Vec<Definition>,
     history: Vec<HistoryEntry>,
     runs: Vec<HistoryEntry>,
-    selected: Option<usize>,
+    selected: Option<Selection>,
     selected_run: Option<usize>,
     error: Option<String>,
     split: f32,
@@ -108,8 +114,9 @@ impl DeploymentsPanel {
         self.history = store::load_history(&self.root);
         self.selected = previous
             .and_then(|name| self.definitions.iter().position(|definition| definition.name == name))
-            .or(on_save_selected.then_some(self.definitions.len()))
-            .or((!self.definitions.is_empty()).then_some(0));
+            .map(Selection::Definition)
+            .or(on_save_selected.then_some(Selection::OnSave))
+            .or((!self.definitions.is_empty()).then_some(Selection::Definition(0)));
         self.refresh_runs();
         cx.notify();
     }
@@ -127,15 +134,18 @@ impl DeploymentsPanel {
     }
 
     fn on_save_selected(&self) -> bool {
-        self.selected == Some(self.definitions.len())
+        self.selected == Some(Selection::OnSave)
     }
 
     fn selected_definition(&self) -> Option<&Definition> {
-        self.selected.and_then(|index| self.definitions.get(index))
+        match self.selected {
+            Some(Selection::Definition(index)) => self.definitions.get(index),
+            Some(Selection::OnSave) | None => None,
+        }
     }
 
-    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.selected = Some(index);
+    fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.selected = Some(selection);
         self.refresh_runs();
         cx.notify();
     }
@@ -254,9 +264,8 @@ impl DeploymentsPanel {
     }
 
     fn on_save_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let index = self.definitions.len();
         self.row_frame("sf-deployment-on-save", self.on_save_selected(), cx)
-            .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.select(Selection::OnSave, cx)))
             .child(cell(store::DEPLOY_ON_SAVE, None, Color::Default))
             .child(cell("—", Some(ORG_WIDTH), Color::Muted))
             .child(cell("—", Some(COUNT_WIDTH), Color::Muted))
@@ -271,8 +280,8 @@ impl DeploymentsPanel {
             store::Source::GitDiff { since } => format!("diff {since}"),
             store::Source::Fixed => definition.components.len().to_string(),
         };
-        self.row_frame(("sf-deployment", index), self.selected == Some(index), cx)
-            .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx)))
+        self.row_frame(("sf-deployment", index), self.selected == Some(Selection::Definition(index)), cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.select(Selection::Definition(index), cx)))
             .child(cell(definition.name.clone(), None, Color::Default))
             .child(cell(definition.org.clone(), Some(ORG_WIDTH), Color::Default))
             .child(cell(components, Some(COUNT_WIDTH), Color::Default))

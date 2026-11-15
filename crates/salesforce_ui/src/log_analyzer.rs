@@ -248,7 +248,7 @@ impl LogAnalyzerPanel {
         };
         let levels = self.levels.read(cx).levels();
         let cwd = working_directory(&self.project, cx);
-        let alias = org.alias.clone().unwrap_or_else(|| org.username.clone());
+        let alias = org.display_name();
         self.trace = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 let (username, alias, cwd) = (org.username.clone(), alias.clone(), cwd.clone());
