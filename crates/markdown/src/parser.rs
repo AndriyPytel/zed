@@ -8,7 +8,7 @@ use pulldown_cmark::{
 use std::{ops::Range, sync::Arc};
 use util::markdown::generate_heading_slug;
 
-use crate::{html, path_range::PathWithRange};
+use crate::{details, html, path_range::PathWithRange};
 
 pub const PARSE_OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_FOOTNOTES)
@@ -69,7 +69,7 @@ impl ParseState {
                 self.depth += 1;
                 self.events.push((range, event));
             }
-            MarkdownEvent::End(_) => {
+            MarkdownEvent::End(_) | MarkdownEvent::DetailsEnd => {
                 self.events.push((range.clone(), event));
                 if self.depth > 0 {
                     self.depth -= 1;
@@ -285,6 +285,7 @@ pub(crate) fn parse_markdown_with_options(
     let mut has_untagged_code_block = false;
     let mut html_blocks = BTreeMap::default();
     let mut metadata_blocks = BTreeMap::default();
+    let mut open_details = Vec::new();
     let mut within_link = false;
     let mut within_code_block = false;
     let mut within_metadata = false;
@@ -340,6 +341,16 @@ pub(crate) fn parse_markdown_with_options(
         match pulldown_event {
             pulldown_cmark::Event::Start(tag) => {
                 if let pulldown_cmark::Tag::HtmlBlock = &tag {
+                    if parse_html
+                        && state.depth == open_details.len()
+                        && let Some(block) =
+                            details::classify(&text[range.clone()], range.end == text.len())
+                        && apply_details_block(block, &range, &mut state, &mut open_details)
+                    {
+                        skip_to_end_of_html_block(&mut parser);
+                        continue;
+                    }
+
                     state.push_event(range.clone(), MarkdownEvent::Start(MarkdownTag::HtmlBlock));
 
                     if parse_html {
@@ -735,6 +746,11 @@ pub(crate) fn parse_markdown_with_options(
         }
     }
 
+    while let Some(start_ix) = open_details.pop() {
+        state.events[start_ix].0.end = text.len();
+        state.push_event(text.len()..text.len(), MarkdownEvent::DetailsEnd);
+    }
+
     let heading_slugs = if parse_heading_slugs {
         build_heading_slugs(text, &state.events)
     } else {
@@ -753,6 +769,71 @@ pub(crate) fn parse_markdown_with_options(
         footnote_definitions,
         link_definition_spans,
         has_untagged_code_block,
+    }
+}
+
+fn skip_to_end_of_html_block<'a>(
+    parser: &mut impl Iterator<Item = (pulldown_cmark::Event<'a>, Range<usize>)>,
+) {
+    for (event, _) in parser {
+        if matches!(
+            event,
+            pulldown_cmark::Event::End(pulldown_cmark::TagEnd::HtmlBlock)
+        ) {
+            break;
+        }
+    }
+}
+
+/// Emits the details event for `block`. Returns false when the block does not fit the details
+/// that are open, so the caller handles it as an ordinary HTML block.
+fn apply_details_block(
+    block: details::DetailsBlock,
+    range: &Range<usize>,
+    state: &mut ParseState,
+    open_details: &mut Vec<usize>,
+) -> bool {
+    match block {
+        details::DetailsBlock::Open { open, summary } => {
+            state.push_event(
+                range.clone(),
+                MarkdownEvent::Start(MarkdownTag::Details {
+                    open,
+                    closed: false,
+                    summary: summary.into(),
+                }),
+            );
+            open_details.push(state.events.len() - 1);
+            true
+        }
+        details::DetailsBlock::Summary(text) => {
+            let Some(&start_ix) = open_details.last() else {
+                return false;
+            };
+            let is_newest_event = start_ix + 1 == state.events.len();
+            match &mut state.events[start_ix].1 {
+                MarkdownEvent::Start(MarkdownTag::Details { summary, .. })
+                    if is_newest_event && summary.is_empty() =>
+                {
+                    *summary = text.into();
+                    true
+                }
+                _ => false,
+            }
+        }
+        details::DetailsBlock::Close => {
+            let Some(start_ix) = open_details.pop() else {
+                return false;
+            };
+            if let MarkdownEvent::Start(MarkdownTag::Details { closed, .. }) =
+                &mut state.events[start_ix].1
+            {
+                *closed = true;
+            }
+            state.events[start_ix].0.end = range.end;
+            state.push_event(range.clone(), MarkdownEvent::DetailsEnd);
+            true
+        }
     }
 }
 
@@ -842,6 +923,8 @@ pub enum MarkdownEvent {
     Html,
     /// An inline HTML node.
     InlineHtml,
+    /// End of a [`MarkdownTag::Details`]. `pulldown_cmark::TagEnd` has no matching variant.
+    DetailsEnd,
     /// A reference to a footnote with given label, which may or may not be defined
     /// by an event with a `Tag::FootnoteDefinition` tag. Definitions and references to them may
     /// occur in any order.
@@ -888,6 +971,15 @@ pub enum MarkdownTag {
 
     /// A HTML block.
     HtmlBlock,
+
+    /// A `<details>` block whose opening and closing tags were separate HTML blocks, with
+    /// markdown between them. `summary` is empty when the block has no `<summary>`. `closed` is
+    /// false while the closing tag has not arrived, as when a reply is still streaming.
+    Details {
+        open: bool,
+        closed: bool,
+        summary: SharedString,
+    },
 
     /// A list. If the list is ordered the field indicates the number of the first item.
     /// Contains only list items.
@@ -2082,6 +2174,218 @@ mod tests {
                 !has_hard_break,
                 "unrecognized inline HTML \"{input}\" should not emit HardBreak"
             );
+        }
+    }
+
+    fn details_events(source: &str) -> Vec<MarkdownEvent> {
+        parse_markdown_with_options(source, true, false, false)
+            .events
+            .into_iter()
+            .map(|(_, event)| event)
+            .filter(|event| matches!(event, Start(Details { .. }) | MarkdownEvent::DetailsEnd))
+            .collect()
+    }
+
+    fn details_start(open: bool, closed: bool, summary: &str) -> MarkdownEvent {
+        Start(Details {
+            open,
+            closed,
+            summary: summary.into(),
+        })
+    }
+
+    fn assert_balanced(source: &str) {
+        let parsed = parse_markdown_with_options(source, true, false, false);
+        let mut depth = 0i32;
+        for (_, event) in &parsed.events {
+            match event {
+                Start(_) => depth += 1,
+                MarkdownEvent::End(_) | MarkdownEvent::DetailsEnd => depth -= 1,
+                _ => {}
+            }
+            assert!(depth >= 0, "unbalanced events for {source:?}");
+        }
+        assert_eq!(depth, 0, "unbalanced events for {source:?}");
+    }
+
+    #[test]
+    fn test_details_with_markdown_between_html_blocks() {
+        let source = "<details><summary>Logs</summary>\n\n- one\n- two\n\n</details>\n";
+        let parsed = parse_markdown_with_options(source, true, false, false);
+        let events = parsed
+            .events
+            .iter()
+            .map(|(range, event)| (range.clone(), event.clone()))
+            .collect::<Vec<_>>();
+        let details_start_ix = events
+            .iter()
+            .position(|(_, event)| matches!(event, Start(Details { .. })))
+            .expect("details start");
+        let details_end_ix = events
+            .iter()
+            .position(|(_, event)| matches!(event, MarkdownEvent::DetailsEnd))
+            .expect("details end");
+        assert_eq!(
+            events[details_start_ix].1,
+            details_start(false, true, "Logs")
+        );
+        assert_eq!(events[details_start_ix].0, 0..source.len());
+        assert!(
+            events[details_start_ix..details_end_ix]
+                .iter()
+                .any(|(_, event)| matches!(event, Start(List(None)))),
+            "the list stays real markdown inside the details"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|(_, event)| !matches!(event, Start(HtmlBlock))),
+            "the opening and closing tags are consumed by the details events"
+        );
+        assert_eq!(parsed.root_block_starts, vec![0]);
+        assert_balanced(source);
+    }
+
+    #[test]
+    fn test_details_open_attribute() {
+        for opening in ["<details open>", "<details open=\"\">", "<DETAILS OPEN>"] {
+            let source = format!("{opening}\n<summary>S</summary>\n\ntext\n\n</details>\n");
+            assert_eq!(
+                details_events(&source),
+                vec![details_start(true, true, "S"), MarkdownEvent::DetailsEnd],
+                "{opening}"
+            );
+        }
+        assert_eq!(
+            details_events("<details class=\"open\">\n<summary>S</summary>\n\ntext\n\n</details>"),
+            vec![details_start(false, true, "S"), MarkdownEvent::DetailsEnd]
+        );
+    }
+
+    #[test]
+    fn test_details_nested() {
+        let source = concat!(
+            "<details><summary>Outer</summary>\n\n",
+            "<details open><summary>Inner</summary>\n\ndeep\n\n</details>\n\n",
+            "after\n\n</details>\n"
+        );
+        assert_eq!(
+            details_events(source),
+            vec![
+                details_start(false, true, "Outer"),
+                details_start(true, true, "Inner"),
+                MarkdownEvent::DetailsEnd,
+                MarkdownEvent::DetailsEnd,
+            ]
+        );
+        assert_balanced(source);
+    }
+
+    #[test]
+    fn test_details_unclosed_while_streaming() {
+        let source = "<details><summary>Logs</summary>\n\n- one\n- tw";
+        let parsed = parse_markdown_with_options(source, true, false, false);
+        assert_eq!(
+            details_events(source),
+            vec![
+                details_start(false, false, "Logs"),
+                MarkdownEvent::DetailsEnd
+            ]
+        );
+        let (start_range, _) = parsed
+            .events
+            .iter()
+            .find(|(_, event)| matches!(event, Start(Details { .. })))
+            .expect("details start");
+        assert_eq!(*start_range, 0..source.len());
+        assert_balanced(source);
+    }
+
+    #[test]
+    fn test_details_streaming_partial_summary() {
+        let source = "<details>\n<summary>Lo";
+        assert_eq!(
+            details_events(source),
+            vec![details_start(false, false, "Lo"), MarkdownEvent::DetailsEnd]
+        );
+        assert_balanced(source);
+    }
+
+    #[test]
+    fn test_details_without_summary() {
+        let source = "<details>\n\ntext\n\n</details>\n";
+        assert_eq!(
+            details_events(source),
+            vec![details_start(false, true, ""), MarkdownEvent::DetailsEnd]
+        );
+    }
+
+    #[test]
+    fn test_details_summary_in_its_own_block() {
+        let source = "<details>\n\n<summary>Title</summary>\n\ntext\n\n</details>\n";
+        assert_eq!(
+            details_events(source),
+            vec![
+                details_start(false, true, "Title"),
+                MarkdownEvent::DetailsEnd
+            ]
+        );
+        assert_balanced(source);
+    }
+
+    #[test]
+    fn test_details_summary_strips_inline_tags() {
+        let source = "<details><summary><b>Bold</b>  title</summary>\n\ntext\n\n</details>\n";
+        assert_eq!(
+            details_events(source),
+            vec![
+                details_start(false, true, "Bold title"),
+                MarkdownEvent::DetailsEnd
+            ]
+        );
+    }
+
+    #[test]
+    fn test_details_in_fenced_code_block_stays_text() {
+        let source = "```html\n<details><summary>Logs</summary>\n\n</details>\n```\n";
+        assert_eq!(details_events(source), vec![]);
+    }
+
+    #[test]
+    fn test_details_requires_parse_html() {
+        let source = "<details><summary>Logs</summary>\n\ntext\n\n</details>\n";
+        let parsed = parse_markdown_with_options(source, false, false, false);
+        assert!(
+            parsed.events.iter().all(|(_, event)| !matches!(
+                event,
+                Start(Details { .. }) | MarkdownEvent::DetailsEnd
+            ))
+        );
+    }
+
+    #[test]
+    fn test_stray_closing_details_tag_is_not_an_end_event() {
+        let source = "text\n\n</details>\n";
+        assert_eq!(details_events(source), vec![]);
+        assert_balanced(source);
+    }
+
+    #[test]
+    fn test_details_inside_a_block_quote_is_not_recognised() {
+        let source = "> <details><summary>Logs</summary>\n>\n> text\n>\n> </details>\n";
+        assert_eq!(details_events(source), vec![]);
+        assert_balanced(source);
+    }
+
+    #[test]
+    fn test_details_every_streamed_prefix_is_balanced() {
+        let source = concat!(
+            "Intro\n\n<details open>\n<summary>Logs</summary>\n\n- one\n\n```rust\nfn a() {}\n```\n\n",
+            "<details><summary>Inner</summary>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n</details>\n\n",
+            "</details>\n\nDone\n"
+        );
+        for end in (0..=source.len()).filter(|end| source.is_char_boundary(*end)) {
+            assert_balanced(&source[..end]);
         }
     }
 }

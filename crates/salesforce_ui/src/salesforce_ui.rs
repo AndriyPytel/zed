@@ -8,6 +8,7 @@ pub mod levels;
 pub mod log_analyzer;
 pub mod logging;
 pub mod logging_modal;
+mod login_modal;
 pub mod log_parser;
 pub mod log_view;
 pub mod org;
@@ -196,7 +197,7 @@ fn register_transfer_actions(workspace: &mut Workspace) {
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
-        scope_modal::open(workspace, ScopeRequest { mode, contents, paths }, window, cx);
+        scope_modal::open(workspace, ScopeRequest { mode, contents, paths, org: None }, window, cx);
     }
     workspace.register_action(|workspace, _: &DeployModified, window, cx| {
         open_scope(workspace, Mode::Deploy, Contents::Modified, Vec::new(), window, cx);
@@ -206,6 +207,24 @@ fn register_transfer_actions(workspace: &mut Workspace) {
     });
     workspace.register_action(|workspace, _: &Retrieve, window, cx| {
         open_scope(workspace, Mode::Retrieve, Contents::Custom, Vec::new(), window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::RetrieveFromOrg, window, cx| {
+        let request = ScopeRequest {
+            mode: Mode::Retrieve,
+            contents: Contents::Custom,
+            paths: Vec::new(),
+            org: Some(action.org.clone()),
+        };
+        scope_modal::open(workspace, request, window, cx);
+    });
+    workspace.register_action(|workspace, action: &zed_actions::salesforce::DeployToOrg, window, cx| {
+        let request = ScopeRequest {
+            mode: Mode::Deploy,
+            contents: Contents::Modified,
+            paths: Vec::new(),
+            org: Some(action.org.clone()),
+        };
+        scope_modal::open(workspace, request, window, cx);
     });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::DeployPath, window, cx| {
         open_scope(workspace, Mode::Deploy, Contents::Custom, vec![PathBuf::from(&action.path)], window, cx);
@@ -224,9 +243,7 @@ fn register_transfer_actions(workspace: &mut Workspace) {
         }
     });
     workspace.register_action(|workspace, _: &zed_actions::salesforce::CompareContext, window, cx| {
-        if let Some(path) = scope_modal::active_file_path(workspace, cx) {
-            scope_modal::compare_with_server(workspace, path, window, cx);
-        }
+        scope_modal::compare_active_file(workspace, window, cx);
     });
     workspace.register_action(|workspace, action: &zed_actions::salesforce::DeployPaths, window, cx| {
         scope_modal::deploy_paths(workspace, action.paths.iter().map(PathBuf::from).collect(), window, cx);

@@ -79,11 +79,14 @@ pub struct ParsedRun {
     pub coverage: Vec<(String, coverage::ClassCoverage)>,
 }
 
-/// `sf apex run test --json --wait N` with classes and methods through `--tests`;
+/// `sf apex run test --json --wait N` with classes and methods through `--tests`, or the org's local tests when the list is empty;
 /// `--synchronous` is not used because it accepts only one class.
 pub fn run_args(tests: &[String], coverage: bool, username: &str) -> Vec<String> {
     let mut args: Vec<String> = ["apex", "run", "test", "--wait"].map(String::from).into();
     args.push(WAIT_MINUTES.to_string());
+    if tests.is_empty() {
+        args.extend(["--test-level".into(), "RunLocalTests".into()]);
+    }
     for test in tests {
         args.push("--tests".into());
         args.push(test.clone());
@@ -374,7 +377,7 @@ pub fn tests_from_paths(paths: &[PathBuf]) -> Vec<String> {
 
 pub fn selection_label(tests: &[String]) -> String {
     match tests {
-        [] => "No tests".to_string(),
+        [] => "All tests".to_string(),
         [one] => one.clone(),
         [first, rest @ ..] => format!("{first} +{}", rest.len()),
     }
@@ -384,16 +387,15 @@ pub fn abort_query(test_run_id: &str) -> String {
     format!("SELECT Id FROM ApexTestQueueItem WHERE ParentJobId = '{test_run_id}' AND Status IN {UNFINISHED}")
 }
 
-/// Unfinished queue items of the classes, newest run first. The `sf` process does not abort the org run on SIGINT (verified on sf 2.145),
+/// Unfinished queue items of the classes (of every class when `tests` is empty), newest run first. The `sf` process does not abort the org run on SIGINT (verified on sf 2.145),
 /// and the run id is only known once `sf` has printed its result.
 pub fn abort_classes_query(tests: &[String]) -> String {
     let mut classes: Vec<&str> = tests.iter().map(|test| test.split('.').next().unwrap_or(test)).collect();
     classes.sort_unstable();
     classes.dedup();
     let names = classes.iter().map(|class| format!("'{class}'")).collect::<Vec<_>>().join(", ");
-    format!(
-        "SELECT Id, ParentJobId FROM ApexTestQueueItem WHERE ApexClass.Name IN ({names}) AND Status IN {UNFINISHED} ORDER BY CreatedDate DESC"
-    )
+    let class_filter = if classes.is_empty() { String::new() } else { format!("ApexClass.Name IN ({names}) AND ") };
+    format!("SELECT Id, ParentJobId FROM ApexTestQueueItem WHERE {class_filter}Status IN {UNFINISHED} ORDER BY CreatedDate DESC")
 }
 
 pub async fn abort_running_classes(tests: &[String], username: &str, cwd: &Path) -> Result<()> {
@@ -542,6 +544,14 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_selection_runs_the_local_tests() {
+        assert_eq!(
+            run_args(&[], false, "dev@x.com"),
+            ["apex", "run", "test", "--wait", "30", "--test-level", "RunLocalTests", "--target-org", "dev@x.com"]
+        );
+    }
+
+    #[test]
     fn parses_a_passing_run() {
         let run = parse_run(&fixture("apex_test_pass")["result"]);
         assert_eq!(run.test_run_id.as_deref(), Some("707000000000AAA"));
@@ -649,6 +659,36 @@ mod tests {
     }
 
     #[test]
+    fn a_run_with_failing_tests_is_finished_with_results() {
+        let envelope = fixture("apex_test_run_real_fail");
+        let result = crate::sf::parse_test_envelope(envelope.to_string().as_bytes(), "").unwrap();
+        let results = parse_run(&result).results;
+        assert_eq!(results.len(), 4);
+        assert_eq!(results.iter().filter(|result| !result.outcome.passed()).count(), 1);
+    }
+
+    #[test]
+    fn a_failing_coverage_run_keeps_its_results_and_coverage() {
+        let envelope = fixture("apex_test_run_real_coverage");
+        let result = crate::sf::parse_test_envelope(envelope.to_string().as_bytes(), "").unwrap();
+        assert!(!parse_run(&result).results.is_empty());
+    }
+
+    #[test]
+    fn an_expired_login_envelope_shows_the_real_error() {
+        let envelope = fixture("apex_test_expired_login");
+        let error = crate::sf::parse_test_envelope(envelope.to_string().as_bytes(), "").unwrap_err();
+        assert!(error.to_string().contains("expired access/refresh token"), "{error}");
+    }
+
+    #[test]
+    fn an_error_envelope_without_a_message_is_not_the_generic_text() {
+        let envelope = fixture("apex_test_error_no_message");
+        let error = crate::sf::parse_test_envelope(envelope.to_string().as_bytes(), "").unwrap_err();
+        assert_eq!(error.to_string(), "UnexpectedError");
+    }
+
+    #[test]
     fn invalid_class_is_a_cli_error_envelope() {
         let envelope = fixture("apex_test_invalid_class");
         let error = crate::sf::parse_envelope(envelope.to_string().as_bytes(), "").unwrap_err();
@@ -746,6 +786,14 @@ mod tests {
     }
 
     #[test]
+    fn abort_classes_query_without_tests_has_no_class_filter() {
+        let query = abort_classes_query(&[]);
+        assert!(!query.contains("ApexClass.Name"));
+        assert!(query.contains("WHERE Status IN"));
+        assert!(query.ends_with("ORDER BY CreatedDate DESC"));
+    }
+
+    #[test]
     fn abort_query_targets_unfinished_items_of_the_run() {
         let query = abort_query("707000000000AAA");
         assert!(query.contains("ParentJobId = '707000000000AAA'"));
@@ -755,7 +803,7 @@ mod tests {
 
     #[test]
     fn runs_target_the_named_org_or_the_default() {
-        let org = |alias: Option<&str>, username: &str| Org { alias: alias.map(str::to_string), username: username.into() };
+        let org = |alias: Option<&str>, username: &str| Org { alias: alias.map(str::to_string), username: username.into(), instance_url: None };
         let orgs = OrgList { orgs: vec![org(Some("dev"), "a@x.com"), org(None, "b@x.com")], default: Some(0) };
         assert_eq!(resolve_org(&orgs, None).unwrap().username, "a@x.com");
         assert_eq!(resolve_org(&orgs, Some("b@x.com")).unwrap().username, "b@x.com");
@@ -766,6 +814,7 @@ mod tests {
 
     #[test]
     fn labels_summarize_a_selection() {
+        assert_eq!(selection_label(&[]), "All tests");
         assert_eq!(selection_label(&["A".into()]), "A");
         assert_eq!(selection_label(&["A".into(), "B".into(), "C".into()]), "A +2");
     }

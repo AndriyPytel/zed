@@ -5,7 +5,7 @@ pub use panel::DeploymentsPanel;
 
 use crate::inventory::{changed_since, now_secs, package_dirs};
 use crate::scope_modal::{JobDone, TEST_LEVELS, start_job_then};
-use crate::transfer::{DeployOptions, Job};
+use crate::transfer::{DeployOptions, Job, JobOutput};
 use gpui::{App, AppContext, Entity, EventEmitter, Global, Window};
 use std::path::{Path, PathBuf};
 use store::{Definition, HistoryEntry};
@@ -46,6 +46,44 @@ fn toast(workspace: &WeakEntity<Workspace>, message: String, cx: &mut App) {
         .log_err();
 }
 
+fn history_entry(
+    definition: String,
+    org: String,
+    check_only: bool,
+    started: u64,
+    finished: u64,
+    output: &JobOutput,
+) -> HistoryEntry {
+    let summary = output.summary.clone().unwrap_or_default();
+    HistoryEntry {
+        definition,
+        org,
+        started,
+        finished,
+        succeeded: summary.success,
+        check_only,
+        deploy_id: summary.deploy_id,
+        components: summary.components,
+        tests: summary.tests,
+        failures: summary.failures,
+        output: output.text.clone(),
+    }
+}
+
+pub fn record_run(
+    root: &Path,
+    definition: String,
+    org: String,
+    check_only: bool,
+    started: u64,
+    output: &JobOutput,
+    cx: &mut App,
+) {
+    let entry = history_entry(definition, org, check_only, started, now_secs(), output);
+    store::append_history(root, entry).log_err();
+    notify_changed(cx);
+}
+
 /// Appends the finished run to the history file and shows the definition's note after a real deploy succeeds.
 pub fn history_recorder(
     workspace: WeakEntity<Workspace>,
@@ -57,23 +95,8 @@ pub fn history_recorder(
 ) -> JobDone {
     let started = now_secs();
     Box::new(move |output, cx| {
-        let summary = output.summary.clone().unwrap_or_default();
-        let succeeded = summary.success;
-        let entry = HistoryEntry {
-            definition: name.clone(),
-            org,
-            started,
-            finished: now_secs(),
-            succeeded,
-            check_only,
-            deploy_id: summary.deploy_id,
-            components: summary.components,
-            tests: summary.tests,
-            failures: summary.failures,
-            output: output.text.clone(),
-        };
-        store::append_history(&root, entry).log_err();
-        notify_changed(cx);
+        record_run(&root, name.clone(), org, check_only, started, output, cx);
+        let succeeded = output.summary.as_ref().is_some_and(|summary| summary.success);
         if let Some(note) = note.filter(|_| succeeded && !check_only) {
             toast(&workspace, format!("{name}: {note}"), cx);
         }
@@ -151,4 +174,41 @@ pub fn quick_deploy(
     let on_done = history_recorder(workspace.clone(), root.clone(), entry.definition.clone(), entry.org.clone(), false, None);
     let job = Job::QuickDeploy { job_id, username: entry.org.clone() };
     start_job_then(workspace, root, "Salesforce: Quick Deploy", job, Some(on_done), window, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transfer::RunSummary;
+
+    #[test]
+    fn a_deploy_on_save_run_is_recorded_under_the_deploy_on_save_definition() {
+        let output = JobOutput {
+            text: "Deployed".into(),
+            summary: Some(RunSummary { success: true, deploy_id: Some("0Af1".into()), components: 1, ..Default::default() }),
+            ..Default::default()
+        };
+        let entry = history_entry(store::DEPLOY_ON_SAVE.to_string(), "dev".into(), false, 100, 104, &output);
+        assert_eq!(store::DEPLOY_ON_SAVE, "Deploy on save");
+        assert_eq!(entry.definition, "Deploy on save");
+        assert_eq!(entry.org, "dev");
+        assert!(entry.succeeded);
+        assert_eq!(entry.deploy_id.as_deref(), Some("0Af1"));
+        assert_eq!(entry.components, 1);
+        assert_eq!(entry.output, "Deployed");
+        assert_eq!(entry.duration_secs(), 4);
+    }
+
+    #[test]
+    fn a_failed_deploy_on_save_run_keeps_the_failure_and_the_output() {
+        let output = JobOutput {
+            text: "compile error".into(),
+            summary: Some(RunSummary { failures: "Foo: bad".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        let entry = history_entry(store::DEPLOY_ON_SAVE.to_string(), "dev".into(), false, 1, 2, &output);
+        assert!(!entry.succeeded);
+        assert_eq!(entry.failures, "Foo: bad");
+        assert_eq!(entry.output, "compile error");
+    }
 }

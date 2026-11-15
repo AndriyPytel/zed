@@ -1737,6 +1737,32 @@ impl AgentPanel {
         self.set_base_view(thread.into(), focus, window, cx);
     }
 
+    fn open_forked_thread(
+        &mut self,
+        agent: Agent,
+        session_id: acp_v2::SessionId,
+        edited_message: Option<Vec<acp_v2::ContentBlock>>,
+        work_dirs: Option<PathList>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let thread = self.create_agent_thread_with_server_for_external_session(
+            agent,
+            None,
+            session_id,
+            work_dirs,
+            None,
+            edited_message.map(|blocks| AgentInitialContent::ContentBlock {
+                blocks,
+                auto_submit: true,
+            }),
+            AgentThreadSource::AgentPanel,
+            window,
+            cx,
+        );
+        self.set_base_view(thread.into(), true, window, cx);
+    }
+
     pub(crate) fn context_server_registry(&self) -> &Entity<ContextServerRegistry> {
         &self.context_server_registry
     }
@@ -4009,7 +4035,10 @@ impl AgentPanel {
                 .cloned()
         });
         if let Some(conversation_view) = conversation_view {
-            self.open_thread_in_center(conversation_view, window, cx);
+            self.open_thread_in_center(conversation_view.clone(), window, cx);
+            conversation_view.update(cx, |view, cx| {
+                view.navigate_to_root_thread(window, cx);
+            });
         }
     }
 
@@ -4692,10 +4721,38 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) -> Option<Subscription> {
         server_view.read(cx).root_thread_view().map(|tv| {
+            let conversation_view = server_view.clone();
             cx.subscribe_in(
                 &tv,
                 window,
-                |this, _view, event: &AcpThreadViewEvent, _window, cx| match event {
+                move |this, view, event: &AcpThreadViewEvent, window, cx| match event {
+                    AcpThreadViewEvent::ForkedForEdit {
+                        session_id,
+                        content,
+                    } => {
+                        let agent = conversation_view.read(cx).agent_key().clone();
+                        let work_dirs = view.read(cx).thread.read(cx).work_dirs().cloned();
+                        this.open_forked_thread(
+                            agent,
+                            session_id.clone(),
+                            Some(content.clone()),
+                            work_dirs,
+                            window,
+                            cx,
+                        );
+                    }
+                    AcpThreadViewEvent::Forked { session_id } => {
+                        let agent = conversation_view.read(cx).agent_key().clone();
+                        let work_dirs = view.read(cx).thread.read(cx).work_dirs().cloned();
+                        this.open_forked_thread(
+                            agent,
+                            session_id.clone(),
+                            None,
+                            work_dirs,
+                            window,
+                            cx,
+                        );
+                    }
                     AcpThreadViewEvent::Interacted => {
                         let Some(thread_id) = this.active_thread_id(cx) else {
                             return;
@@ -7620,6 +7677,87 @@ mod tests {
                 "focusing the thread title editor should not close Zen Mode"
             );
         });
+    }
+
+    #[gpui::test]
+    async fn test_opening_parent_thread_in_center_leaves_subagent_chat(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            agent::ThreadStore::init_global(cx);
+            language_model::LanguageModelRegistry::test(cx);
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, [], cx).await;
+        let multi_workspace =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace
+            .read_with(cx, |multi_workspace, _cx| {
+                multi_workspace.workspace().clone()
+            })
+            .unwrap();
+        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
+        cx.simulate_resize(size(px(900.), px(700.)));
+
+        let panel = workspace.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
+            workspace.add_panel(panel.clone(), window, cx);
+            panel
+        });
+        let connection = StubAgentConnection::new().with_supports_load_session(true);
+        open_thread_with_connection(&panel, connection, cx);
+
+        let thread_id = active_thread_id(&panel, cx);
+        let child_session_id = acp_v2::SessionId::new("child");
+        let conversation_view = panel.read_with(cx, |panel, _| {
+            panel
+                .active_conversation_view()
+                .expect("active conversation view")
+                .clone()
+        });
+        let shown_session_id = |cx: &mut VisualTestContext| {
+            conversation_view.read_with(cx, |view, cx| {
+                let thread_view = view.active_thread().expect("active thread");
+                thread_view.read(cx).thread.read(cx).session_id().clone()
+            })
+        };
+        let root_session_id = shown_session_id(cx);
+        conversation_view.update(cx, |view, cx| {
+            view.load_subagent_session(child_session_id.clone(), root_session_id.clone(), cx);
+        });
+        cx.run_until_parked();
+
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_subagent_in_center(thread_id, child_session_id.clone(), window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_session_id(cx), child_session_id);
+
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_thread_in_center_by_id(thread_id, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_session_id(cx), root_session_id);
+
+        let message_editor = conversation_view.read_with(cx, |view, cx| {
+            view.root_thread_view()
+                .expect("root thread view")
+                .read(cx)
+                .message_editor
+                .clone()
+        });
+        message_editor.update_in(cx, |editor, window, cx| {
+            editor.set_text("unsent text", window, cx);
+        });
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_thread_in_center_by_id(thread_id, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shown_session_id(cx), root_session_id);
+        assert_eq!(
+            message_editor.read_with(cx, |editor, cx| editor.text(cx)),
+            "unsent text"
+        );
     }
 
     #[gpui::test]
@@ -12018,6 +12156,105 @@ mod tests {
             missing.is_none(),
             "unknown session ids should not produce initial content"
         );
+    }
+
+    #[gpui::test]
+    async fn test_editing_a_message_opens_the_forked_session_with_the_edited_message(
+        cx: &mut TestAppContext,
+    ) {
+        let (panel, mut cx) = setup_panel(cx).await;
+        let connection = StubAgentConnection::new()
+            .with_supports_load_session(true)
+            .with_supports_truncate(false)
+            .with_fork_before_message(acp_v2::SessionId::new("forked"))
+            .with_agent_id("forking-stub".into())
+            .with_telemetry_id("forking-stub".into());
+        open_thread_with_custom_connection(&panel, connection.clone(), &mut cx);
+        let original_session_id = active_session_id(&panel, &mut cx);
+        let thread_view = panel.read_with(&cx, |panel, cx| {
+            panel
+                .active_conversation_view()
+                .and_then(|view| view.read(cx).active_thread().cloned())
+                .expect("active thread view")
+        });
+        let thread = thread_view.read_with(&cx, |view, _| view.thread.clone());
+        thread.update(&mut cx, |thread, cx| {
+            thread.push_user_content_block(None, "original".into(), cx);
+        });
+        cx.run_until_parked();
+
+        let editor = thread_view.read_with(&cx, |view, cx| {
+            view.entry_view_state
+                .read(cx)
+                .entry(0)
+                .and_then(|entry| entry.message_editor())
+                .cloned()
+                .expect("user message editor")
+        });
+        editor.update_in(&mut cx, |editor, window, cx| {
+            editor.set_text("edited", window, cx);
+        });
+        thread_view.update_in(&mut cx, |view, window, cx| {
+            view.regenerate(0, editor.clone(), window, cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            active_session_id(&panel, &mut cx),
+            acp_v2::SessionId::new("forked")
+        );
+        let forked_markdown = panel.read_with(&cx, |panel, cx| {
+            panel
+                .active_conversation_view()
+                .and_then(|view| view.read(cx).active_thread().cloned())
+                .map(|view| view.read(cx).thread.read(cx).to_markdown(cx))
+                .expect("forked thread view")
+        });
+        assert!(forked_markdown.contains("edited"), "{forked_markdown}");
+        thread.read_with(&cx, |thread, cx| {
+            assert_eq!(thread.session_id(), &original_session_id);
+            assert!(thread.to_markdown(cx).contains("original"));
+        });
+    }
+
+    #[gpui::test]
+    async fn test_forking_a_message_opens_the_forked_session_beside_the_original(
+        cx: &mut TestAppContext,
+    ) {
+        let (panel, mut cx) = setup_panel(cx).await;
+        let connection = StubAgentConnection::new()
+            .with_supports_load_session(true)
+            .with_supports_truncate(false)
+            .with_fork_before_message(acp_v2::SessionId::new("forked"))
+            .with_agent_id("forking-stub".into())
+            .with_telemetry_id("forking-stub".into());
+        open_thread_with_custom_connection(&panel, connection.clone(), &mut cx);
+        let original_session_id = active_session_id(&panel, &mut cx);
+        let thread_view = panel.read_with(&cx, |panel, cx| {
+            panel
+                .active_conversation_view()
+                .and_then(|view| view.read(cx).active_thread().cloned())
+                .expect("active thread view")
+        });
+        let thread = thread_view.read_with(&cx, |view, _| view.thread.clone());
+        thread.update(&mut cx, |thread, cx| {
+            thread.push_user_content_block(None, "original".into(), cx);
+        });
+        cx.run_until_parked();
+
+        thread_view.update_in(&mut cx, |view, window, cx| {
+            view.fork_from_message(0, window, cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            active_session_id(&panel, &mut cx),
+            acp_v2::SessionId::new("forked")
+        );
+        thread.read_with(&cx, |thread, cx| {
+            assert_eq!(thread.session_id(), &original_session_id);
+            assert!(thread.to_markdown(cx).contains("original"));
+        });
     }
 
     #[gpui::test]

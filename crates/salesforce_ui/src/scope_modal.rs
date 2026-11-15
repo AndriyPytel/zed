@@ -2,7 +2,7 @@ use crate::inventory::{
     Cache, load_cache, local_components, modified_components, now_secs, package_dirs, save_cache,
     server_components, state_dir, age_label, components_for_paths, changed_since,
 };
-use crate::org::load_orgs;
+use crate::org::{finish_activity, load_orgs, start_activity};
 use crate::org_selector::{OrgSelector, OrgSelectorEvent};
 use crate::scope::{Check, Filters, Key, NodeKind, Status, Tree, classify};
 use crate::panel_kit::working_directory;
@@ -27,7 +27,9 @@ use workspace::{ModalView, Toast, Workspace, notifications::NotificationId};
 
 pub const TEST_LEVELS: [&str; 5] = ["<Default>", "NoTestRun", "RunSpecifiedTests", "RunLocalTests", "RunAllTestsInOrg"];
 const SPECIFIED_TESTS_LEVEL: usize = 2;
-const DISCLOSURE_WIDTH: f32 = 22.;
+const DISCLOSURE_WIDTH: f32 = 16.;
+const ROW_HEIGHT: f32 = 20.;
+const DIALOG_WIDTH: f32 = 860.;
 const CONTENTS: [&str; 4] = ["Custom", "Modified", "All", "Git diff since…"];
 const ALL_CONTENTS: [Contents; 4] = [Contents::Custom, Contents::Modified, Contents::All, Contents::GitDiff];
 
@@ -49,6 +51,7 @@ pub struct ScopeRequest {
     pub mode: Mode,
     pub contents: Contents,
     pub paths: Vec<PathBuf>,
+    pub org: Option<String>,
 }
 
 pub fn open(workspace: &mut Workspace, request: ScopeRequest, window: &mut Window, cx: &mut Context<Workspace>) {
@@ -67,7 +70,7 @@ pub fn open_definition(
 ) {
     let weak = cx.entity().downgrade();
     let project = workspace.project().clone();
-    let request = ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths: Vec::new() };
+    let request = ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths: Vec::new(), org: None };
     workspace.toggle_modal(window, cx, move |window, cx| {
         ScopeModal::new(weak, project, request, Some(definition), window, cx)
     });
@@ -157,25 +160,50 @@ pub fn start_job_then(
 
 struct CompareToast;
 
+pub fn compare_active_file(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    match active_file_path(workspace, cx) {
+        Some(path) => compare_with_server(workspace, path, window, cx),
+        None => workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), "Open a file to compare"), cx),
+    }
+}
+
+fn open_diff(server: PathBuf, local: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    let weak = cx.entity().downgrade();
+    let opened = FileDiffView::open(server, local, None, weak, window, cx);
+    cx.spawn(async move |workspace, cx| {
+        if let Err(error) = opened.await {
+            workspace
+                .update(cx, |workspace, cx| {
+                    workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), error.to_string()), cx)
+                })
+                .log_err();
+        }
+    })
+    .detach();
+}
+
 pub fn compare_with_server(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
     let root = working_directory(workspace.project(), cx);
     let weak = cx.entity().downgrade();
+    let file = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let activity = start_activity(format!("Comparing {file}"), cx);
     cx.spawn_in(window, async move |_, cx| {
         let outcome = cx
             .background_spawn(async move { crate::transfer::compare_with_server(&root, &path).await })
             .await;
         weak.update_in(cx, |workspace, window, cx| {
-            let message = match outcome {
+            finish_activity(activity, cx);
+            let (message, autohide) = match outcome {
                 Ok(Comparison::Differs(local, server)) => {
-                    let weak = cx.entity().downgrade();
-                    FileDiffView::open(server, local, None, weak, window, cx).detach_and_log_err(cx);
+                    open_diff(server, local, window, cx);
                     return;
                 }
-                Ok(Comparison::Identical) => "Identical to server".to_string(),
-                Ok(Comparison::NotOnServer) => "Not on server".to_string(),
-                Err(error) => error.to_string(),
+                Ok(Comparison::Identical) => ("Identical to server".to_string(), true),
+                Ok(Comparison::NotOnServer) => ("Not on server".to_string(), true),
+                Err(error) => (error.to_string(), false),
             };
-            workspace.show_toast(Toast::new(NotificationId::unique::<CompareToast>(), message).autohide(), cx);
+            let toast = Toast::new(NotificationId::unique::<CompareToast>(), message);
+            workspace.show_toast(if autohide { toast.autohide() } else { toast }, cx);
         })
         .log_err();
     })
@@ -230,14 +258,14 @@ pub fn active_file_path(workspace: &Workspace, cx: &App) -> Option<PathBuf> {
 pub fn deploy_paths(workspace: &mut Workspace, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Workspace>) {
     match paths.as_slice() {
         [path] if path.is_file() => deploy_file(workspace, path.clone(), window, cx),
-        _ => open(workspace, ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths }, window, cx),
+        _ => open(workspace, ScopeRequest { mode: Mode::Deploy, contents: Contents::Custom, paths, org: None }, window, cx),
     }
 }
 
 pub fn retrieve_paths(workspace: &mut Workspace, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Workspace>) {
     match paths.as_slice() {
         [path] if path.is_file() => retrieve_file(workspace, path.clone(), window, cx),
-        _ => open(workspace, ScopeRequest { mode: Mode::Retrieve, contents: Contents::Custom, paths }, window, cx),
+        _ => open(workspace, ScopeRequest { mode: Mode::Retrieve, contents: Contents::Custom, paths, org: None }, window, cx),
     }
 }
 
@@ -246,6 +274,8 @@ struct DeployOnSaveToast;
 pub fn deploy_saved_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
     let root = working_directory(workspace.project(), cx);
     let weak = cx.entity().downgrade();
+    let activity = start_activity(format!("Deploying {}", component_label(&path)), cx);
+    let started_at = now_secs();
     cx.spawn_in(window, async move |_, cx| {
         let started = std::time::Instant::now();
         let outcome = {
@@ -253,38 +283,48 @@ pub fn deploy_saved_file(workspace: &mut Workspace, path: PathBuf, window: &mut 
             cx.background_spawn(async move {
                 let (keys, username) = lookup_component(&root, path).await?;
                 let name = keys.first().map(|(_, name)| name.clone()).unwrap_or_default();
-                let job = Job::Deploy { keys, options: DeployOptions::default(), username };
-                anyhow::Ok((name, run_job(job, root).await))
+                let job = Job::Deploy { keys, options: DeployOptions::default(), username: username.clone() };
+                anyhow::Ok((name, username, run_job(job, root).await))
             })
             .await
         };
         let id = NotificationId::unique::<DeployOnSaveToast>();
-        weak.update(cx, |workspace, cx| match outcome {
-            Ok((name, output)) if output.summary.as_ref().is_some_and(|summary| summary.success) => {
-                let message = format!("Deployed {name} ({:.1}s)", started.elapsed().as_secs_f32());
-                workspace.show_toast(Toast::new(id, message).autohide(), cx);
+        weak.update(cx, |workspace, cx| {
+            finish_activity(activity, cx);
+            match outcome {
+                Ok((name, username, output)) => {
+                    deployments::record_run(&root, store::DEPLOY_ON_SAVE.to_string(), username, false, started_at, &output, cx);
+                    if output.summary.as_ref().is_some_and(|summary| summary.success) {
+                        let message = format!("Deployed {name} ({:.1}s)", started.elapsed().as_secs_f32());
+                        workspace.show_toast(Toast::new(id, message).autohide(), cx);
+                        return;
+                    }
+                    let problem = output
+                        .summary
+                        .as_ref()
+                        .map(|summary| summary.failures.clone())
+                        .filter(|failures| !failures.is_empty())
+                        .unwrap_or_else(|| "see output".to_string());
+                    let text = output.text;
+                    let opener = cx.entity().downgrade();
+                    workspace.show_toast(
+                        Toast::new(id, format!("Deploy of {name} failed: {problem}")).on_click("Open output", move |window, cx| {
+                            show_output(&opener, "Salesforce: Deploy", text.clone(), window, cx);
+                        }),
+                        cx,
+                    );
+                }
+                Err(error) => workspace.show_toast(Toast::new(id, error.to_string()), cx),
             }
-            Ok((name, output)) => {
-                let problem = output
-                    .summary
-                    .as_ref()
-                    .map(|summary| summary.failures.clone())
-                    .filter(|failures| !failures.is_empty())
-                    .unwrap_or_else(|| "see output".to_string());
-                let text = output.text;
-                let opener = cx.entity().downgrade();
-                workspace.show_toast(
-                    Toast::new(id, format!("Deploy of {name} failed: {problem}")).on_click("Open output", move |window, cx| {
-                        show_output(&opener, "Salesforce: Deploy", text.clone(), window, cx);
-                    }),
-                    cx,
-                );
-            }
-            Err(error) => workspace.show_toast(Toast::new(id, error.to_string()), cx),
         })
         .log_err();
     })
     .detach();
+}
+
+fn component_label(path: &std::path::Path) -> String {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    name.split('.').next().unwrap_or_default().to_string()
 }
 
 pub fn retrieve_file(workspace: &mut Workspace, path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
@@ -541,6 +581,9 @@ impl ScopeModal {
             _org_subscription: org_subscription,
         };
         this.load_local(request.paths, cx);
+        if let Some(org) = request.org {
+            this.apply_org(org, window, cx);
+        }
         if let Some(definition) = definition {
             this.apply_definition(definition, window, cx);
         }
@@ -988,10 +1031,10 @@ impl ScopeModal {
         };
         h_flex()
             .id(("sf-row", index))
-            .h(px(24.))
+            .h(px(ROW_HEIGHT))
             .w_full()
-            .pl(px(8. + node.depth as f32 * DISCLOSURE_WIDTH))
-            .gap_1p5()
+            .pl(px(row_indent(node.depth)))
+            .gap_1()
             .items_center()
             .child(h_flex().w(px(DISCLOSURE_WIDTH)).flex_none().justify_center().child(disclosure))
             .child(Checkbox::new(("sf-check", index), state).on_click(cx.listener(move |this, _, _, cx| {
@@ -1050,10 +1093,18 @@ impl ScopeModal {
     }
 }
 
+fn row_indent(depth: usize) -> f32 {
+    8. + depth as f32 * DISCLOSURE_WIDTH
+}
+
+fn tree_box_height(row_count: usize, window_height: f32) -> f32 {
+    (row_count.max(3) as f32 * ROW_HEIGHT + 2.).min(window_height * 0.6)
+}
+
 impl Render for ScopeModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.mode;
-        let tree_height = (self.rows.len().max(3) as f32 * 24. + 2.).min(f32::from(window.viewport_size().height) * 0.6);
+        let tree_height = tree_box_height(self.rows.len(), f32::from(window.viewport_size().height));
         let (title, confirm_label) = match mode {
             Mode::Deploy => ("Select Deployment Scope", "Deploy"),
             Mode::Retrieve => ("Select Retrieval Scope", "Retrieve"),
@@ -1073,16 +1124,7 @@ impl Render for ScopeModal {
             options = options
                 .child(Self::option_checkbox("sf-ignore-errors", "Ignore Errors", self.ignore_errors, |this, on| this.ignore_errors = on, cx))
                 .child(Self::option_checkbox("sf-ignore-warnings", "Ignore Warnings", self.ignore_warnings, |this, on| this.ignore_warnings = on, cx))
-                .child(Self::option_checkbox("sf-check-only", "Check Only", self.check_only, |this, on| this.check_only = on, cx))
-                .child(Label::new("Test Level").color(Color::Muted))
-                .child(
-                    DropdownMenu::new("sf-test-level", TEST_LEVELS[self.test_level], self.test_menu.clone())
-                        .style(DropdownStyle::Outlined)
-                        .trigger_size(ButtonSize::Compact),
-                );
-            if self.test_level == SPECIFIED_TESTS_LEVEL {
-                options = options.child(field(&self.tests, 300.));
-            }
+                .child(Self::option_checkbox("sf-check-only", "Check Only", self.check_only, |this, on| this.check_only = on, cx));
         } else {
             options = options
                 .child(Label::new("Source root for unmatched retrieved files:").color(Color::Muted))
@@ -1168,7 +1210,7 @@ impl Render for ScopeModal {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
             .elevation_3(cx)
-            .w(px(1100.))
+            .w(px(DIALOG_WIDTH))
             .max_w(gpui::relative(0.95))
             .p_3()
             .gap_1()
@@ -1233,6 +1275,27 @@ impl Render for ScopeModal {
                     .into_any_element(),
             ))
             .child(options)
+            .children((mode == Mode::Deploy).then(|| {
+                v_flex()
+                    .gap_1()
+                    .child(labeled(
+                        "Test Level",
+                        DropdownMenu::new("sf-test-level", TEST_LEVELS[self.test_level], self.test_menu.clone())
+                            .style(DropdownStyle::Outlined)
+                            .trigger_size(ButtonSize::Compact)
+                            .into_any_element(),
+                    ))
+                    .children((self.test_level == SPECIFIED_TESTS_LEVEL).then(|| {
+                        div()
+                            .w_full()
+                            .px_2()
+                            .py_0p5()
+                            .border_1()
+                            .border_color(border_color)
+                            .rounded_sm()
+                            .child(self.tests.clone())
+                    }))
+            }))
             .child(toolbar)
             .child(div().h(px(tree_height)).border_1().border_color(border).rounded_sm().child(tree))
             .child(
@@ -1266,5 +1329,47 @@ impl Render for ScopeModal {
                             .child(buttons),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_deploy_on_save_label_names_the_component_without_extensions() {
+        assert_eq!(component_label(std::path::Path::new("/p/classes/Foo.cls")), "Foo");
+        assert_eq!(component_label(std::path::Path::new("/p/classes/Foo.cls-meta.xml")), "Foo");
+        assert_eq!(component_label(std::path::Path::new("/p/lwc/bar/bar.js")), "bar");
+    }
+
+    #[test]
+    fn a_tree_row_is_20px_high_and_each_level_indents_16px() {
+        assert_eq!(ROW_HEIGHT, 20.);
+        assert_eq!(DISCLOSURE_WIDTH, 16.);
+        assert_eq!(row_indent(0), 8.);
+        assert_eq!(row_indent(2), 40.);
+    }
+
+    #[test]
+    fn the_dialog_is_no_wider_than_860px() {
+        assert!(DIALOG_WIDTH <= 860.);
+    }
+
+    #[test]
+    fn the_tree_box_follows_the_row_count_with_the_row_height() {
+        assert_eq!(tree_box_height(10, 2000.), 10. * ROW_HEIGHT + 2.);
+        assert_eq!(tree_box_height(0, 2000.), 3. * ROW_HEIGHT + 2.);
+    }
+
+    #[test]
+    fn the_tree_box_is_capped_at_60_percent_of_the_window() {
+        assert_eq!(tree_box_height(1000, 500.), 300.);
+    }
+
+    #[test]
+    fn the_same_window_shows_more_rows_than_with_the_old_24px_rows() {
+        let rows_shown = |row_height: f32| (tree_box_height(1000, 800.) - 2.) / row_height;
+        assert!(rows_shown(ROW_HEIGHT) > rows_shown(24.));
     }
 }

@@ -1,0 +1,6 @@
+{
+ "name": "Error",
+ "message": "Unable to refresh session due to: Error authenticating with the refresh token due to: expired access/refresh token",
+ "exitCode": 1,
+ "context": "Test"
+}

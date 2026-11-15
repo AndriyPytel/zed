@@ -1,4 +1,5 @@
 mod debug_log;
+mod prime_daemon;
 mod runtime;
 mod session_updates;
 mod terminal_updates;

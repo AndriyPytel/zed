@@ -324,6 +324,15 @@ impl RenderOnce for GeneratingSpinnerElement {
 
 pub enum AcpThreadViewEvent {
     Interacted,
+    /// A message was edited by forking the session before it. The edited content is not sent yet.
+    ForkedForEdit {
+        session_id: acp_v2::SessionId,
+        content: Vec<acp_v2::ContentBlock>,
+    },
+    /// The session was forked after a message. The fork is a new session that is not shown yet.
+    Forked {
+        session_id: acp_v2::SessionId,
+    },
 }
 
 impl EventEmitter<AcpThreadViewEvent> for ThreadView {}
@@ -1533,7 +1542,7 @@ impl ThreadView {
         else {
             return false;
         };
-        thread.can_rewind_to(message.client_id.as_ref(), cx)
+        thread.can_edit_message(message.client_id.as_ref(), cx)
             && !message.content.source_blocks().is_empty()
             && message
                 .content
@@ -2809,14 +2818,18 @@ impl ThreadView {
         }
         let thread = self.thread.clone();
 
-        let Some(client_id) = thread.update(cx, |thread, _| {
-            thread
+        let Some(client_id) = thread.update(cx, |thread, cx| {
+            let client_id = thread
                 .entries()
                 .get(entry_ix)?
                 .user_message()?
                 .client_id
-                .clone()
+                .clone()?;
+            thread
+                .can_rewind_to(Some(&client_id), cx)
+                .then_some(client_id)
         }) else {
+            self.fork_edited_message(entry_ix, message_editor, window, cx);
             return;
         };
 
@@ -2869,6 +2882,69 @@ impl ThreadView {
                 thread.activation_focus_handle(cx).focus(window, cx);
             })?;
             anyhow::Ok(())
+        })
+        .detach_and_log_err(cx);
+    }
+
+    fn fork_edited_message(
+        &mut self,
+        entry_ix: usize,
+        message_editor: Entity<MessageEditor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let contents = self.resolve_message_contents(&message_editor, cx);
+        let thread = self.thread.clone();
+        self.is_loading_contents = true;
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let forked = async {
+                let (content, _tracked_buffers) = contents.await?;
+                if content.is_empty() {
+                    return anyhow::Ok(None);
+                }
+                let session_id = thread
+                    .update(cx, |thread, cx| {
+                        thread.fork_before_user_message(entry_ix, cx)
+                    })
+                    .await?;
+                Ok(Some((session_id, content)))
+            }
+            .await;
+            this.update_in(cx, |this, window, cx| {
+                this.is_loading_contents = false;
+                match forked {
+                    Ok(Some((session_id, content))) => {
+                        this.cancel_editing(&Default::default(), window, cx);
+                        cx.emit(AcpThreadViewEvent::ForkedForEdit {
+                            session_id,
+                            content,
+                        });
+                    }
+                    Ok(None) => cx.notify(),
+                    Err(error) => this.handle_thread_error(error, cx),
+                }
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
+    pub fn fork_from_message(
+        &mut self,
+        entry_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fork = self
+            .thread
+            .update(cx, |thread, cx| thread.fork_from_user_message(entry_ix, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let forked = fork.await;
+            this.update_in(cx, |this, _window, cx| match forked {
+                Ok(session_id) => cx.emit(AcpThreadViewEvent::Forked { session_id }),
+                Err(error) => this.handle_thread_error(error, cx),
+            })
         })
         .detach_and_log_err(cx);
     }
@@ -5367,6 +5443,11 @@ impl ThreadView {
         let parent_session_id = self.thread.read(cx).parent_session_id()?.clone();
 
         let server_view = self.server_view.clone();
+        let parent_title = server_view
+            .upgrade()
+            .and_then(|server_view| server_view.read(cx).root_thread(cx))
+            .and_then(|root| root.read(cx).title())
+            .unwrap_or_else(|| "Parent".into());
         let thread = self.thread.clone();
         let is_done = thread.read(cx).status() == ThreadStatus::Idle;
         let is_canceled_or_failed = self.is_subagent_canceled_or_failed(cx);
@@ -5403,9 +5484,35 @@ impl ThreadView {
                                 .flex_1()
                                 .gap_2()
                                 .child(
-                                    Icon::new(IconName::ForwardArrowUp)
-                                        .size(IconSize::Small)
-                                        .color(Color::Muted),
+                                    div()
+                                        .debug_selector(|| "subagent-titlebar-parent".into())
+                                        .child(
+                                            Button::new("parent_thread_link", parent_title)
+                                                .label_size(LabelSize::Small)
+                                                .start_icon(
+                                                    Icon::new(IconName::ArrowLeft)
+                                                        .size(IconSize::XSmall)
+                                                        .color(Color::Muted),
+                                                )
+                                                .tooltip(Tooltip::text("Go to Parent Thread"))
+                                                .on_click({
+                                                    let server_view = server_view.clone();
+                                                    let parent_session_id =
+                                                        parent_session_id.clone();
+                                                    move |_, window, cx| {
+                                                        let _ = server_view.update(
+                                                            cx,
+                                                            |server_view, cx| {
+                                                                server_view.navigate_to_thread(
+                                                                    parent_session_id.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        );
+                                                    }
+                                                }),
+                                        ),
                                 )
                                 .child(self.title_editor.clone())
                                 .when(is_done && is_canceled_or_failed, |this| {
@@ -7394,17 +7501,20 @@ impl ThreadView {
                 let opaque_window = cx.theme().window_background_appearance()
                     == gpui::WindowBackgroundAppearance::Opaque;
 
+                let copy_user_message_group: SharedString =
+                    format!("copy_user_message_{entry_ix}").into();
                 let is_subagent = self.is_subagent();
                 let can_rewind = self
                     .thread
                     .read(cx)
-                    .can_rewind_to(message.client_id.as_ref(), cx);
+                    .can_edit_message(message.client_id.as_ref(), cx);
                 let source_is_representable = message
                     .content
                     .source_blocks()
                     .iter()
                     .all(acp_thread::content::can_convert_to_v1);
                 let is_editable = can_rewind && source_is_representable;
+                let can_fork = self.thread.read(cx).can_fork_before_message(cx);
                 let agent_name = if is_subagent {
                     "subagents".into()
                 } else {
@@ -7413,6 +7523,7 @@ impl ThreadView {
 
                 v_flex()
                     .id(("user_message", entry_ix))
+                    .group(copy_user_message_group.clone())
                     .map(|this| {
                         if is_first_indented {
                             this.pt_0p5()
@@ -7461,6 +7572,60 @@ impl ThreadView {
                                     .text_xs()
                                     .child(editor.clone().into_any_element())
                             )
+                            .when(!editor_focus, |this| {
+                                this.child(
+                                    h_flex()
+                                        .absolute()
+                                        .top_neg_3p5()
+                                        .right_3()
+                                        .rounded_sm()
+                                        .border_1()
+                                        .border_color(cx.theme().colors().border)
+                                        .bg(cx.theme().colors().editor_background)
+                                        .overflow_hidden()
+                                        .visible_on_hover(copy_user_message_group)
+                                        .debug_selector(move || {
+                                            format!("copy-user-message-{entry_ix}")
+                                        })
+                                        .when(can_fork, |this| {
+                                            this.child(
+                                                IconButton::new(
+                                                    ("fork_from_message", entry_ix),
+                                                    IconName::GitBranch,
+                                                )
+                                                .icon_size(IconSize::XSmall)
+                                                .icon_color(Color::Muted)
+                                                .tooltip(Tooltip::text("Fork Thread From This Message"))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.fork_from_message(entry_ix, window, cx);
+                                                    },
+                                                )),
+                                            )
+                                        })
+                                        .child(
+                                            IconButton::new(
+                                                ("copy_user_message", entry_ix),
+                                                IconName::Copy,
+                                            )
+                                            .icon_size(IconSize::XSmall)
+                                            .icon_color(Color::Muted)
+                                            .tooltip(Tooltip::text("Copy This User Message"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(AgentThreadEntry::UserMessage(
+                                                    message,
+                                                )) = this.thread.read(cx).entries().get(entry_ix)
+                                                {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(
+                                                            message.content.to_markdown(cx),
+                                                        ),
+                                                    );
+                                                }
+                                            })),
+                                        ),
+                                )
+                            })
                             .when(editor_focus, |this| {
                                 let base_container = h_flex()
                                     .absolute()
@@ -11845,11 +12010,16 @@ impl ThreadView {
                     cx,
                 )
             } else {
+                let list_state = self.list_state.clone();
                 self.render_markdown(
                     markdown.clone(),
                     MarkdownStyle::themed(MarkdownFont::Agent, window, cx),
                     cx,
                 )
+                .on_details_toggle(move |_window, _cx| {
+                    list_state.pause_following_tail();
+                    list_state.remeasure_items(entry_ix..entry_ix + 1);
+                })
                 .into_any()
             }
         } else if let Some((resource, _)) = content.embedded_resource() {

@@ -12,7 +12,7 @@ use crate::log_analyzer::parse_log_body;
 use crate::log_view::LogView;
 use crate::org::load_orgs;
 use crate::panel_kit::{splitter, working_directory};
-use crate::sf::{parse_envelope, run_sf, sf_path};
+use crate::sf::{parse_test_envelope, run_sf, sf_path};
 use crate::transfer::{DeployOptions, Job, run_job};
 use chrono::{DateTime, Duration, Utc};
 use collections::{HashMap, HashSet};
@@ -62,7 +62,29 @@ struct Run {
     test_run_id: Option<String>,
     results: Vec<TestResult>,
     logs: HashMap<String, String>,
+    trace_error: Option<String>,
     task: Option<Task<()>>,
+}
+
+fn run_pane_text(state: &RunState, summary: &str, trace_error: Option<&str>) -> (String, bool) {
+    let (text, is_error) = match state {
+        RunState::Failed(message) | RunState::DeployFailed(message) => (message.as_str(), true),
+        _ => (summary, false),
+    };
+    match trace_error {
+        Some(error) => (format!("{text}\n\nTrace flag setup failed: {error}"), true),
+        None => (text.to_string(), is_error),
+    }
+}
+
+fn history_labels(entry: &SavedRun) -> (String, String) {
+    let org = entry.org.clone().unwrap_or_default();
+    if entry.is_ad_hoc() {
+        (selection_label(&entry.tests), org)
+    } else {
+        let org = if org.is_empty() { org } else { format!("  {org}") };
+        (entry.name.clone(), format!("{}{org}", selection_label(&entry.tests)))
+    }
 }
 
 impl Run {
@@ -207,7 +229,7 @@ impl TestsPanel {
     }
 
     fn launch(&mut self, config: SavedRun, profile: bool, debug: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if config.tests.is_empty() {
+        if config.is_ad_hoc() && config.tests.is_empty() {
             self.toast("No Apex test classes in the selection".to_string(), cx);
             return;
         }
@@ -227,6 +249,7 @@ impl TestsPanel {
             test_run_id: None,
             results: Vec::new(),
             logs: HashMap::default(),
+            trace_error: None,
             task: None,
         });
         self.select(Selected::Run(index), window, cx);
@@ -319,7 +342,14 @@ impl TestsPanel {
         let since: DateTime<Utc> = Utc::now() - Duration::minutes(1);
         let flag = {
             let (cwd, username) = (cwd.clone(), org.username.clone());
-            cx.background_spawn(async move { start_trace(profile, &username, &cwd).await }).await.log_err()
+            cx.background_spawn(async move { start_trace(profile, &username, &cwd).await }).await
+        };
+        let flag = match flag {
+            Ok(flag) => Some(flag),
+            Err(error) => {
+                this.update(cx, |this, _| this.runs[index].trace_error = Some(error.to_string())).log_err();
+                None
+            }
         };
         let result = Self::run_cli(this, index, config, &org.username, cwd, cx).await;
         let mut parsed = match result {
@@ -376,13 +406,13 @@ impl TestsPanel {
             .background_spawn(async move { child.output().await })
             .await
             .map_err(|error| error.to_string())?;
-        let result = parse_envelope(&output.stdout, &String::from_utf8_lossy(&output.stderr)).map_err(|error| error.to_string())?;
+        let result = parse_test_envelope(&output.stdout, &String::from_utf8_lossy(&output.stderr)).map_err(|error| error.to_string())?;
         Ok(super::parse_run(&result))
     }
 
     pub fn watch(&mut self, run: SavedRun, cx: &mut Context<Self>) {
         if run.tests.is_empty() {
-            self.toast("No Apex test classes to watch".to_string(), cx);
+            self.toast("Watch needs specific tests: All tests runs cannot be watched".to_string(), cx);
             return;
         }
         self.toast(format!("Watching {}: saving an Apex file deploys it and reruns the tests", selection_label(&run.tests)), cx);
@@ -458,6 +488,7 @@ impl TestsPanel {
                             test_run_id: None,
                             results: Vec::new(),
                             logs: HashMap::default(),
+                            trace_error: None,
                             task: None,
                         });
                         this.select(Selected::Run(index), window, cx);
@@ -605,10 +636,13 @@ impl TestsPanel {
                 self.open_log(selected.run(), result, window, cx);
             }
             _ => {
-                let (state, summary) = (run.state.clone(), run.summary());
-                self.log.update(cx, |log, cx| match state {
-                    RunState::Failed(message) | RunState::DeployFailed(message) => log.set_error(&message, window, cx),
-                    _ => log.set_message(&summary, window, cx),
+                let (text, is_error) = run_pane_text(&run.state, &run.summary(), run.trace_error.as_deref());
+                self.log.update(cx, |log, cx| {
+                    if is_error {
+                        log.set_error(&text, window, cx);
+                    } else {
+                        log.set_message(&text, window, cx);
+                    }
                 });
             }
         }
@@ -842,7 +876,7 @@ impl TestsPanel {
         });
         let history_rows = self.history.iter().enumerate().rev().map(|(position, entry)| {
             let again = entry.clone();
-            let org = entry.org.clone().map(|org| format!("  {org}")).unwrap_or_default();
+            let (title, detail) = history_labels(entry);
             h_flex()
                 .id(("sf-test-history", position))
                 .h(px(26.))
@@ -852,8 +886,8 @@ impl TestsPanel {
                 .items_center()
                 .hover(|style| style.bg(colors.element_hover))
                 .on_click(cx.listener(move |this, _, window, cx| this.start_run(again.clone(), window, cx)))
-                .child(Label::new(entry.name.clone()).single_line())
-                .child(Label::new(format!("{}{org}", selection_label(&entry.tests))).color(Color::Muted).size(LabelSize::Small).single_line())
+                .child(Label::new(title).single_line())
+                .child(Label::new(detail).color(Color::Muted).size(LabelSize::Small).single_line())
         });
         v_flex()
             .id("sf-tests-sidebar")
@@ -943,6 +977,9 @@ impl Render for TestsPanel {
             .child(button("sf-tests-rerun-failed", IconName::RotateCw, "Rerun failed", has_failures).on_click(cx.listener(|this, _, window, cx| this.rerun_failed(window, cx))))
             .child(button("sf-tests-stop", IconName::Stop, "Stop", can_stop).on_click(cx.listener(|this, _, _, cx| this.stop(cx))))
             .child(button("sf-tests-stop-watch", IconName::Eye, "Stop Watch", self.watcher.is_some()).on_click(cx.listener(|this, _, _, cx| this.stop_watch(cx))))
+            .child(button("sf-tests-clear-coverage", IconName::Eraser, "Clear Coverage", true).on_click(cx.listener(|_, _, window, cx| {
+                window.dispatch_action(Box::new(crate::ClearCoverage), cx)
+            })))
             .child(button("sf-tests-clear", IconName::Trash, "Clear", !self.runs.iter().any(|run| run.state == RunState::Running) && !self.runs.is_empty()).on_click(cx.listener(|this, _, _, cx| {
                 this.runs.clear();
                 this.selected = None;
@@ -1032,5 +1069,55 @@ impl Panel for TestsPanel {
 
     fn activation_focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_trace_setup_is_added_to_the_failed_run_text() {
+        let (text, is_error) =
+            run_pane_text(&RunState::Failed("expired access/refresh token".into()), "Failed to run", Some("no access"));
+        assert_eq!(text, "expired access/refresh token\n\nTrace flag setup failed: no access");
+        assert!(is_error);
+    }
+
+    #[test]
+    fn a_finished_run_shows_its_failed_trace_setup() {
+        let (text, is_error) = run_pane_text(&RunState::Finished, "3/4 passed", Some("no access"));
+        assert_eq!(text, "3/4 passed\n\nTrace flag setup failed: no access");
+        assert!(is_error);
+    }
+
+    #[test]
+    fn a_run_without_trace_failure_shows_only_its_summary() {
+        assert_eq!(run_pane_text(&RunState::Finished, "3/4 passed", None), ("3/4 passed".to_string(), false));
+    }
+
+    fn entry(name: &str, org: Option<&str>, tests: &[&str]) -> SavedRun {
+        SavedRun { name: name.into(), org: org.map(Into::into), tests: tests.iter().map(|test| test.to_string()).collect(), coverage: false }
+    }
+
+    #[test]
+    fn an_ad_hoc_history_row_is_titled_with_the_test_class_and_shows_only_the_org_muted() {
+        let (title, detail) = history_labels(&entry(store::AD_HOC, Some("dev"), &["MyTest"]));
+        assert_eq!(title, "MyTest");
+        assert_eq!(detail, "dev");
+    }
+
+    #[test]
+    fn an_ad_hoc_history_row_never_shows_the_reserved_name() {
+        let (title, detail) = history_labels(&entry(store::AD_HOC, None, &[]));
+        assert_eq!(title, "All tests");
+        assert!(!format!("{title}{detail}").contains("ad hoc"));
+    }
+
+    #[test]
+    fn a_saved_history_row_keeps_its_name_with_the_selection_and_org_muted() {
+        let (title, detail) = history_labels(&entry("Smoke", Some("dev"), &["A", "B"]));
+        assert_eq!(title, "Smoke");
+        assert_eq!(detail, "A +1  dev");
     }
 }

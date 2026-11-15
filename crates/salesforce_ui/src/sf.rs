@@ -40,17 +40,35 @@ async fn sf_output(args: &[&str], cwd: &Path) -> Result<(Vec<u8>, String)> {
 }
 
 pub fn parse_envelope(stdout: &[u8], stderr: &str) -> Result<Value> {
-    let mut envelope: Value = serde_json::from_slice(stdout).map_err(|_| {
-        anyhow!(
-            "sf returned no JSON: {}",
-            stderr.lines().next().unwrap_or("empty output")
-        )
-    })?;
+    let mut envelope = read_envelope(stdout, stderr)?;
     if envelope["status"].as_i64().unwrap_or(1) != 0 {
-        let message = envelope["message"].as_str().unwrap_or("sf command failed");
-        return Err(anyhow!("{message}"));
+        return Err(anyhow!("{}", envelope_failure(&envelope, stderr)));
     }
     Ok(envelope["result"].take())
+}
+
+/// `sf apex run test` exits with status 100 when tests fail and still prints the full result.
+pub fn parse_test_envelope(stdout: &[u8], stderr: &str) -> Result<Value> {
+    let mut envelope = read_envelope(stdout, stderr)?;
+    let status = envelope["status"].as_i64().unwrap_or(1);
+    if status != 0 && !envelope["result"]["tests"].is_array() {
+        return Err(anyhow!("{}", envelope_failure(&envelope, stderr)));
+    }
+    Ok(envelope["result"].take())
+}
+
+pub fn envelope_failure(envelope: &Value, stderr: &str) -> String {
+    let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_string);
+    text(&envelope["message"])
+        .or_else(|| text(&envelope["name"]))
+        .or_else(|| stderr.lines().map(str::trim).find(|line| !line.is_empty()).map(str::to_string))
+        .or_else(|| envelope["exitCode"].as_i64().map(|code| format!("sf exited with code {code}")))
+        .unwrap_or_else(|| format!("sf exited with status {}", envelope["status"].as_i64().unwrap_or(1)))
+}
+
+fn read_envelope(stdout: &[u8], stderr: &str) -> Result<Value> {
+    serde_json::from_slice(stdout)
+        .map_err(|_| anyhow!("sf returned no JSON: {}", stderr.lines().next().unwrap_or("empty output")))
 }
 
 #[cfg(test)]
@@ -64,5 +82,30 @@ mod tests {
         let err = parse_envelope(br#"{"status":1,"message":"boom"}"#, "").unwrap_err();
         assert_eq!(err.to_string(), "boom");
         assert!(parse_envelope(b"", "no such file").is_err());
+    }
+
+    #[test]
+    fn failure_text_falls_back_from_message_to_name_to_stderr_to_exit_code() {
+        let text = |envelope: &str, stderr: &str| parse_envelope(envelope.as_bytes(), stderr).unwrap_err().to_string();
+        assert_eq!(text(r#"{"status":1,"message":"boom","name":"Err"}"#, "warn"), "boom");
+        assert_eq!(text(r#"{"status":1,"name":"UnexpectedError"}"#, "warn"), "UnexpectedError");
+        assert_eq!(text(r#"{"status":1}"#, "\nexpired token\nmore"), "expired token");
+        assert_eq!(text(r#"{"status":1,"exitCode":2}"#, ""), "sf exited with code 2");
+        assert_eq!(text(r#"{"status":1}"#, ""), "sf exited with status 1");
+    }
+
+    #[test]
+    fn test_envelope_keeps_the_result_of_a_run_with_failing_tests() {
+        let envelope = br#"{"status":100,"result":{"tests":[{"Outcome":"Fail"}]}}"#;
+        let result = parse_test_envelope(envelope, "").unwrap();
+        assert_eq!(result["tests"][0]["Outcome"], "Fail");
+        assert!(parse_envelope(envelope, "").is_err());
+    }
+
+    #[test]
+    fn test_envelope_without_tests_is_an_error() {
+        let error = parse_test_envelope(br#"{"status":100,"result":{"summary":{}}}"#, "").unwrap_err();
+        assert_eq!(error.to_string(), "sf exited with status 100");
+        assert_eq!(parse_test_envelope(br#"{"status":0,"result":{"a":1}}"#, "").unwrap()["a"], 1);
     }
 }

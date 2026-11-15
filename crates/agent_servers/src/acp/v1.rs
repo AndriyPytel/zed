@@ -3,8 +3,9 @@ use super::{
     ForegroundWork, ReadOnlyConfigOptions, UnsupportedVersion, apply_subagent_update,
     drain_foreground_queue, enqueue_notification, enqueue_request, first_class_terminal_auth_task,
     handle_v2_complete_elicitation, handle_v2_create_elicitation, map_acp_error,
-    mcp_configurations_for_project, respond_err, respond_result, runtime, session_thread,
-    terminal_auth_task_id, transport, with_v2_client_ingress, work_dirs_from_session_info,
+    mcp_configurations_for_project, prime_daemon, respond_err, respond_result, runtime,
+    session_thread, terminal_auth_task_id, transport, with_v2_client_ingress,
+    work_dirs_from_session_info,
 };
 use acp_thread::{
     AgentConnection, AgentSessionInfo, AgentSessionList, AgentSessionListRequest,
@@ -52,6 +53,7 @@ use terminal::terminal_settings::{AlternateScroll, CursorShape};
 use crate::{CURSOR_ID, GEMINI_ID};
 
 pub const GEMINI_TERMINAL_AUTH_METHOD_ID: &str = "spawn-gemini-cli";
+const PRIME_DAEMON_SOCKET_ENV: &str = "PRIME_AGENT_DAEMON_SOCKET";
 const PARAMETERIZED_MODEL_PICKER_META_KEY: &str = "parameterizedModelPicker";
 async fn close_session_and_drain(
     connection: &ConnectionTo<Agent>,
@@ -81,6 +83,7 @@ pub struct AcpConnection {
     auth_methods: Vec<acp_v2::AuthMethod>,
     agent_server_store: WeakEntity<AgentServerStore>,
     agent_capabilities: acp::AgentCapabilities,
+    prime_daemon_socket: Option<PathBuf>,
     /// Whether Zed advertised the subagents RFD, so the agent reports subagents with it.
     accepts_subagent_updates: bool,
     request_elicitations: Entity<ElicitationStore>,
@@ -691,6 +694,20 @@ impl AcpConnection {
         );
 
         let agent_info = response.agent_info;
+        let prime_daemon_socket = prime_daemon::socket_for_agent(
+            agent_info.as_ref().map(|info| info.name.as_str()),
+            response
+                .agent_capabilities
+                .session_capabilities
+                .fork
+                .is_some(),
+            original_command
+                .env
+                .as_ref()
+                .and_then(|env| env.get(PRIME_DAEMON_SOCKET_ENV).cloned())
+                .or_else(|| std::env::var(PRIME_DAEMON_SOCKET_ENV).ok())
+                .as_deref(),
+        );
         let telemetry_id = agent_info
             .as_ref()
             // Use the one the agent provides if we have one
@@ -757,6 +774,7 @@ impl AcpConnection {
             sessions,
             pending_sessions: RefCell::new(HashMap::default()),
             agent_capabilities: response.agent_capabilities,
+            prime_daemon_socket,
             accepts_subagent_updates,
             request_elicitations,
             defaults,
@@ -804,6 +822,7 @@ impl AcpConnection {
             auth_methods: vec![],
             agent_server_store,
             agent_capabilities,
+            prime_daemon_socket: None,
             accepts_subagent_updates,
             request_elicitations,
             defaults,
@@ -1800,9 +1819,96 @@ impl AgentConnection for AcpConnection {
         self.session_list.clone().map(|s| s as _)
     }
 
+    fn fork_before_message(
+        &self,
+        session_id: &acp_v2::SessionId,
+        _cx: &App,
+    ) -> Option<Rc<dyn acp_thread::AgentSessionForkBefore>> {
+        let socket_path = self.prime_daemon_socket.clone()?;
+        Some(Rc::new(PrimeSessionFork {
+            connection: self.connection.clone(),
+            session_id: session_id.clone(),
+            socket_path,
+            supports_additional_directories: self.supports_session_additional_directories(),
+        }))
+    }
+
     fn into_any(self: Rc<Self>) -> Rc<dyn Any> {
         self
     }
+}
+
+struct PrimeSessionFork {
+    connection: ConnectionTo<Agent>,
+    session_id: acp_v2::SessionId,
+    socket_path: PathBuf,
+    supports_additional_directories: bool,
+}
+
+impl acp_thread::AgentSessionForkBefore for PrimeSessionFork {
+    fn run(
+        &self,
+        point: acp_thread::ForkPoint,
+        work_dirs: PathList,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::SessionId>> {
+        let directories = match session_directories_from_work_dirs(
+            &work_dirs,
+            self.supports_additional_directories,
+        ) {
+            Ok(directories) => directories,
+            Err(error) => return Task::ready(Err(error)),
+        };
+        let connection = self.connection.clone();
+        let source_session_id = acp::SessionId::new(self.session_id.0.clone());
+        let socket_path = self.socket_path.clone();
+        cx.spawn(async move |cx| {
+            // The daemon cuts a session in place, so it cuts a copy and the open session stays whole.
+            let copy = fork_session(&connection, source_session_id, directories).await?;
+            let forked_session_id = cx
+                .background_spawn(async move {
+                    let mut daemon = prime_daemon::connect(&socket_path).await?;
+                    prime_daemon::fork_before_message(&mut daemon, &copy.session_id.0, &point).await
+                })
+                .await?;
+            Ok(acp_v2::SessionId::new(forked_session_id))
+        })
+    }
+
+    fn run_whole_session(
+        &self,
+        work_dirs: PathList,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::SessionId>> {
+        let directories = match session_directories_from_work_dirs(
+            &work_dirs,
+            self.supports_additional_directories,
+        ) {
+            Ok(directories) => directories,
+            Err(error) => return Task::ready(Err(error)),
+        };
+        let connection = self.connection.clone();
+        let source_session_id = acp::SessionId::new(self.session_id.0.clone());
+        cx.spawn(async move |_| {
+            let copy = fork_session(&connection, source_session_id, directories).await?;
+            Ok(acp_v2::SessionId::new(copy.session_id.0))
+        })
+    }
+}
+
+async fn fork_session(
+    connection: &ConnectionTo<Agent>,
+    source_session_id: acp::SessionId,
+    directories: SessionDirectories,
+) -> Result<acp::ForkSessionResponse> {
+    connection
+        .send_request(
+            acp::ForkSessionRequest::new(source_session_id, directories.cwd)
+                .additional_directories(directories.additional_directories),
+        )
+        .block_task()
+        .await
+        .map_err(map_acp_error)
 }
 
 #[cfg(any(test, feature = "test-support"))]

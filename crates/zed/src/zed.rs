@@ -633,7 +633,7 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
         let merge_conflict_indicator =
             cx.new(|cx| git_ui::MergeConflictIndicator::new(workspace, cx));
         let salesforce_status =
-            cx.new(|cx| salesforce_ui::SalesforceStatusItem::new(workspace.project().clone(), window, cx));
+            cx.new(|cx| salesforce_ui::SalesforceStatusItem::new(workspace.project().clone(), workspace.weak_handle(), window, cx));
         workspace.status_bar().update(cx, |status_bar, cx| {
             status_bar.add_left_item(search_button, window, cx);
             status_bar.add_left_item(lsp_button, window, cx);

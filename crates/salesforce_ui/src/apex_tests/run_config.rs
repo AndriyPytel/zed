@@ -21,6 +21,7 @@ struct RunConfigModal {
     name: Entity<Editor>,
     org: Entity<Editor>,
     tests: Entity<Editor>,
+    all_tests: bool,
     coverage: bool,
     error: Option<SharedString>,
     focus_handle: FocusHandle,
@@ -48,18 +49,16 @@ impl RunConfigModal {
         let tests = field(run.tests.join("\n"), "One Class or Class.method per line", true, window, cx);
         let focus_handle = name.focus_handle(cx);
         window.focus(&focus_handle, cx);
-        Self { workspace, root, replacing, name, org, tests, coverage: run.coverage, error: None, focus_handle }
+        Self { workspace, root, replacing, name, org, tests, all_tests: run.tests.is_empty(), coverage: run.coverage, error: None, focus_handle }
     }
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text(cx).trim().to_string();
         let org = self.org.read(cx).text(cx).trim().to_string();
-        let tests = split_tests(&self.tests.read(cx).text(cx));
+        let tests_text = self.tests.read(cx).text(cx);
         let outcome = load_saved(&self.root).map_err(|error| error.to_string()).and_then(|mut runs| {
             validate_name(&runs, &name, self.replacing.as_deref())?;
-            if tests.is_empty() {
-                return Err("Add at least one test".to_string());
-            }
+            let tests = selected_tests(self.all_tests, &tests_text)?;
             let run = SavedRun { name, org: (!org.is_empty()).then_some(org), tests, coverage: self.coverage };
             upsert(&mut runs, run, self.replacing.as_deref()).map_err(|error| error.to_string())?;
             save_saved(&self.root, &runs).map_err(|error| error.to_string())
@@ -81,6 +80,18 @@ impl RunConfigModal {
             }
         }
     }
+}
+
+/// An empty list means all tests.
+fn selected_tests(all_tests: bool, text: &str) -> Result<Vec<String>, String> {
+    if all_tests {
+        return Ok(Vec::new());
+    }
+    let tests = split_tests(text);
+    if tests.is_empty() {
+        return Err("Add at least one test".to_string());
+    }
+    Ok(tests)
 }
 
 impl EventEmitter<DismissEvent> for RunConfigModal {}
@@ -107,7 +118,15 @@ impl Render for RunConfigModal {
             .child(Headline::new("Run Configuration").size(HeadlineSize::Small))
             .child(field(&self.name))
             .child(field(&self.org))
-            .child(div().h(px(140.)).child(field(&self.tests)))
+            .child(
+                Checkbox::new("sf-run-config-all-tests", if self.all_tests { ToggleState::Selected } else { ToggleState::Unselected })
+                    .label("All tests")
+                    .on_click(cx.listener(|this, state: &ToggleState, _, cx| {
+                        this.all_tests = state.selected();
+                        cx.notify();
+                    })),
+            )
+            .when(!self.all_tests, |modal| modal.child(div().h(px(140.)).child(field(&self.tests))))
             .child(
                 Checkbox::new("sf-run-config-coverage", if self.coverage { ToggleState::Selected } else { ToggleState::Unselected })
                     .label("Code coverage")
@@ -130,5 +149,22 @@ impl Render for RunConfigModal {
                         .on_click(cx.listener(|this, _, _, cx| this.confirm(cx))),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_tests_saves_an_empty_list_whatever_the_editor_holds() {
+        assert_eq!(selected_tests(true, "AccountTest"), Ok(Vec::new()));
+        assert_eq!(selected_tests(true, ""), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn specific_tests_need_at_least_one_entry() {
+        assert_eq!(selected_tests(false, " \n"), Err("Add at least one test".to_string()));
+        assert_eq!(selected_tests(false, "A\nB.m"), Ok(vec!["A".to_string(), "B.m".to_string()]));
     }
 }

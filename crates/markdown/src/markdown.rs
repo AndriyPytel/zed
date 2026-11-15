@@ -1,3 +1,4 @@
+mod details;
 pub mod html;
 mod inline_html;
 mod mermaid;
@@ -74,6 +75,10 @@ type CheckboxToggleCallback = Rc<dyn Fn(Range<usize>, bool, &mut Window, &mut Ap
 /// Invoked when a mermaid diagram's zoom level changes (via scroll gesture or
 /// the reset button), so a scroll container can keep the diagram anchored.
 pub type MermaidZoomCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Invoked after a `<details>` block is folded or unfolded, so a scroll container can remeasure
+/// the content that changed height.
+pub type DetailsToggleCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone, Copy, Default)]
 pub struct BlockQuoteKindColors {
@@ -519,6 +524,9 @@ pub struct Markdown {
     mermaid_views: HashMap<usize, MermaidViewState>,
     copied_code_blocks: HashSet<ElementId>,
     wrapped_code_blocks: HashSet<usize>,
+    /// Open state the user chose for a `<details>` block, keyed by the source offset of its
+    /// opening tag. Blocks without an entry use their default (see `details_default_open`).
+    details_open: HashMap<usize, bool>,
     code_block_scroll_handles: BTreeMap<usize, ScrollHandle>,
     context_menu_link: Option<SharedString>,
     context_menu_selected_text: Option<SharedString>,
@@ -736,6 +744,7 @@ impl Markdown {
             mermaid_views: HashMap::default(),
             copied_code_blocks: HashSet::default(),
             wrapped_code_blocks: HashSet::default(),
+            details_open: HashMap::default(),
             code_block_scroll_handles: BTreeMap::default(),
             context_menu_link: None,
             context_menu_selected_text: None,
@@ -768,6 +777,11 @@ impl Markdown {
         if !self.wrapped_code_blocks.remove(&id) {
             self.wrapped_code_blocks.insert(id);
         }
+    }
+
+    fn set_details_open(&mut self, source_offset: usize, open: bool, cx: &mut Context<Self>) {
+        self.details_open.insert(source_offset, open);
+        cx.notify();
     }
 
     fn code_block_scroll_handle(&mut self, id: usize) -> Option<ScrollHandle> {
@@ -1082,6 +1096,7 @@ impl Markdown {
         }
         self.source = source;
         self.selection = Selection::default();
+        self.details_open.clear();
         self.autoscroll_request = None;
         self.pending_autoscroll = None;
         self.pending_parse = None;
@@ -1796,6 +1811,7 @@ pub struct MarkdownElement {
     on_source_click: Option<SourceClickCallback>,
     on_checkbox_toggle: Option<CheckboxToggleCallback>,
     on_mermaid_zoom: Option<MermaidZoomCallback>,
+    on_details_toggle: Option<DetailsToggleCallback>,
     image_resolver: Option<Box<dyn Fn(&str, &App) -> Option<ImageSource>>>,
     show_root_block_markers: bool,
     autoscroll: AutoscrollBehavior,
@@ -1823,6 +1839,7 @@ impl MarkdownElement {
             on_source_click: None,
             on_checkbox_toggle: None,
             on_mermaid_zoom: None,
+            on_details_toggle: None,
             image_resolver: None,
             show_root_block_markers: false,
             autoscroll: AutoscrollBehavior::Propagate,
@@ -1915,6 +1932,11 @@ impl MarkdownElement {
     /// position anchored while it grows or shrinks.
     pub fn on_mermaid_zoom(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_mermaid_zoom = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_details_toggle(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_details_toggle = Some(Rc::new(handler));
         self
     }
 
@@ -2193,6 +2215,66 @@ impl MarkdownElement {
     fn pop_markdown_block_quote(&self, builder: &mut MarkdownElementBuilder) {
         builder.pop_div();
         builder.pop_text_style();
+    }
+
+    /// Pushes the container and summary row of a `<details>` block, plus the indented body div
+    /// when it is open. Returns whether the block is open.
+    fn push_markdown_details(
+        &self,
+        builder: &mut MarkdownElementBuilder,
+        range: &Range<usize>,
+        markdown_end: usize,
+        summary: &SharedString,
+        default_open: bool,
+        cx: &App,
+    ) -> bool {
+        let source_offset = range.start;
+        let is_open = self
+            .markdown
+            .read(cx)
+            .details_open
+            .get(&source_offset)
+            .copied()
+            .unwrap_or(default_open);
+        let label = if summary.is_empty() {
+            SharedString::new_static("Details")
+        } else {
+            summary.clone()
+        };
+        let markdown = self.markdown.clone();
+        let on_toggle = self.on_details_toggle.clone();
+        let header = h_flex()
+            .id(("markdown-details-summary", source_offset))
+            .debug_selector(move || format!("markdown_details_summary_{source_offset}"))
+            .gap_1()
+            .items_center()
+            .when(!self.style.prevent_mouse_interaction, |header| {
+                header.cursor_pointer().on_click(move |_, window, cx| {
+                    markdown.update(cx, |markdown, cx| {
+                        markdown.set_details_open(source_offset, !is_open, cx)
+                    });
+                    if let Some(on_toggle) = &on_toggle {
+                        on_toggle(window, cx);
+                    }
+                })
+            })
+            .child(
+                Icon::new(if is_open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .size(IconSize::Small)
+                .color(Color::Muted),
+            )
+            .child(Label::new(label));
+
+        builder.push_div(div().mb(self.style.paragraph_spacing), range, markdown_end);
+        builder.modify_current_div(|container| container.child(header.into_any_element()));
+        if is_open {
+            builder.push_div(div().pl_4(), range, markdown_end);
+        }
+        is_open
     }
 
     fn push_metadata_block(
@@ -2716,8 +2798,25 @@ impl Element for MarkdownElement {
         let mut handled_html_block = false;
         let mut rendered_mermaid_block = false;
         let mut rendered_metadata_block = false;
+        let mut folded_details_depth = 0usize;
         for (index, (range, event)) in parsed_markdown.events.iter().enumerate() {
             let event_index = MarkdownEventIndex(index);
+            if folded_details_depth > 0 {
+                match event {
+                    MarkdownEvent::Start(MarkdownTag::Details { .. }) => {
+                        folded_details_depth += 1;
+                    }
+                    MarkdownEvent::DetailsEnd => {
+                        folded_details_depth -= 1;
+                        if folded_details_depth == 0 {
+                            builder.pop_div();
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
             // Skip alt text for images that rendered
             if let Some(current_img_block_range) = &current_img_block_range
                 && current_img_block_range.end > range.end
@@ -2961,6 +3060,23 @@ impl Element for MarkdownElement {
                                     builder.push_div(code_block, range, markdown_end);
                                 }
                                 (CodeBlockRenderer::Custom { .. }, _) => {}
+                            }
+                        }
+                        MarkdownTag::Details {
+                            open,
+                            closed,
+                            summary,
+                        } => {
+                            let is_open = self.push_markdown_details(
+                                &mut builder,
+                                range,
+                                markdown_end,
+                                summary,
+                                *open || !*closed,
+                                cx,
+                            );
+                            if !is_open {
+                                folded_details_depth = 1;
                             }
                         }
                         MarkdownTag::HtmlBlock => {
@@ -3446,6 +3562,10 @@ impl Element for MarkdownElement {
                         }
                     }
                     builder.push_text(&parsed_markdown.source[range.clone()], range.clone());
+                }
+                MarkdownEvent::DetailsEnd => {
+                    builder.pop_div();
+                    builder.pop_div();
                 }
                 MarkdownEvent::Rule => {
                     builder.push_div(
@@ -9348,6 +9468,221 @@ mod tests {
 
         cx.executor().advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
+    }
+
+    struct DetailsTestView {
+        markdown: Entity<Markdown>,
+        rendered_text: Rc<RefCell<Option<RenderedText>>>,
+        toggles: Rc<Cell<usize>>,
+    }
+
+    impl Render for DetailsTestView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let toggles = self.toggles.clone();
+            div().size_full().child(CapturingMarkdownElement {
+                markdown_element: MarkdownElement::new(
+                    self.markdown.clone(),
+                    MarkdownStyle::default(),
+                )
+                .on_details_toggle(move |_, _| toggles.set(toggles.get() + 1)),
+                rendered_text: self.rendered_text.clone(),
+            })
+        }
+    }
+
+    fn open_details_test_window<'a>(
+        source: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<DetailsTestView>, &'a mut VisualTestContext) {
+        ensure_theme_initialized(cx);
+        let markdown = cx.new(|cx| {
+            Markdown::new_with_options(
+                source.to_string().into(),
+                None,
+                None,
+                MarkdownOptions {
+                    parse_html: true,
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        let (view, cx) = cx.add_window_view(move |_, _| DetailsTestView {
+            markdown,
+            rendered_text: Rc::new(RefCell::new(None)),
+            toggles: Rc::new(Cell::new(0)),
+        });
+        cx.simulate_resize(size(px(600.), px(1600.)));
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    fn rendered_line_texts(
+        view: &Entity<DetailsTestView>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<String> {
+        let rendered_text = view.read_with(cx, |view, _| view.rendered_text.clone());
+        let rendered = rendered_text
+            .borrow()
+            .clone()
+            .expect("markdown should be rendered");
+        rendered
+            .lines
+            .iter()
+            .map(|line| line.layout.text().to_string())
+            .collect()
+    }
+
+    fn contains_line(lines: &[String], needle: &str) -> bool {
+        lines.iter().any(|line| line.contains(needle))
+    }
+
+    fn click_details_summary(summary_offset: usize, cx: &mut VisualTestContext) {
+        let selector: &'static str =
+            Box::leak(format!("markdown_details_summary_{summary_offset}").into_boxed_str());
+        let bounds = cx
+            .debug_bounds(selector)
+            .expect("details summary row should be rendered");
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    const DETAILS_LIST: &str = "<details><summary>Logs</summary>\n\n- one\n- two\n\n</details>\n";
+
+    #[gpui::test]
+    fn test_details_is_folded_by_default_and_toggles_on_click(cx: &mut TestAppContext) {
+        let (view, cx) = open_details_test_window(DETAILS_LIST, cx);
+        let lines = rendered_line_texts(&view, cx);
+        assert!(!contains_line(&lines, "one"));
+        assert!(!contains_line(&lines, "<details"));
+        assert!(cx.debug_bounds("markdown_details_summary_0").is_some());
+        let summary_bottom = cx
+            .debug_bounds("markdown_details_summary_0")
+            .unwrap()
+            .bottom();
+
+        click_details_summary(0, cx);
+        let lines = rendered_line_texts(&view, cx);
+        assert!(contains_line(&lines, "one"));
+        assert!(contains_line(&lines, "two"));
+        assert_eq!(view.read_with(cx, |view, _| view.toggles.get()), 1);
+        let unfolded_bounds = cx
+            .debug_bounds("markdown_details_summary_0")
+            .expect("summary row stays visible");
+        assert_eq!(unfolded_bounds.bottom(), summary_bottom);
+
+        click_details_summary(0, cx);
+        let lines = rendered_line_texts(&view, cx);
+        assert!(!contains_line(&lines, "one"));
+        assert_eq!(view.read_with(cx, |view, _| view.toggles.get()), 2);
+    }
+
+    #[gpui::test]
+    fn test_details_open_attribute_is_unfolded_on_first_render(cx: &mut TestAppContext) {
+        let source = "<details open><summary>Logs</summary>\n\n- one\n\n</details>\n";
+        let (view, cx) = open_details_test_window(source, cx);
+        assert!(contains_line(&rendered_line_texts(&view, cx), "one"));
+
+        click_details_summary(0, cx);
+        assert!(!contains_line(&rendered_line_texts(&view, cx), "one"));
+    }
+
+    #[gpui::test]
+    fn test_details_stays_expanded_while_unclosed_and_keeps_user_toggle(cx: &mut TestAppContext) {
+        let streamed = "<details><summary>Logs</summary>\n\n- one\n- tw";
+        let (view, cx) = open_details_test_window(streamed, cx);
+        let markdown = view.read_with(cx, |view, _| view.markdown.clone());
+        let lines = rendered_line_texts(&view, cx);
+        assert!(contains_line(&lines, "one"));
+        assert!(!contains_line(&lines, "<details"));
+
+        markdown.update(cx, |markdown, cx| markdown.append("o\n\n</details>\n", cx));
+        cx.run_until_parked();
+        assert!(
+            !contains_line(&rendered_line_texts(&view, cx), "one"),
+            "the closing tag folds the block"
+        );
+
+        click_details_summary(0, cx);
+        assert!(contains_line(&rendered_line_texts(&view, cx), "one"));
+        markdown.update(cx, |markdown, cx| markdown.append("\nAfter\n", cx));
+        cx.run_until_parked();
+        let lines = rendered_line_texts(&view, cx);
+        assert!(contains_line(&lines, "one"));
+        assert!(contains_line(&lines, "After"));
+    }
+
+    #[gpui::test]
+    fn test_details_toggle_made_while_streaming_survives_the_closing_tag(cx: &mut TestAppContext) {
+        let streamed = "<details><summary>Logs</summary>\n\n- one\n";
+        let (view, cx) = open_details_test_window(streamed, cx);
+        let markdown = view.read_with(cx, |view, _| view.markdown.clone());
+        click_details_summary(0, cx);
+        assert!(!contains_line(&rendered_line_texts(&view, cx), "one"));
+
+        markdown.update(cx, |markdown, cx| markdown.append("\n</details>\n", cx));
+        cx.run_until_parked();
+        assert!(!contains_line(&rendered_line_texts(&view, cx), "one"));
+    }
+
+    #[gpui::test]
+    fn test_nested_details_toggle_independently(cx: &mut TestAppContext) {
+        let source = concat!(
+            "<details><summary>Outer</summary>\n\n",
+            "outer text\n\n",
+            "<details><summary>Inner</summary>\n\ninner text\n\n</details>\n\n",
+            "</details>\n"
+        );
+        let inner_offset = source.find("<details><summary>Inner").unwrap();
+        let (view, cx) = open_details_test_window(source, cx);
+        assert!(!contains_line(
+            &rendered_line_texts(&view, cx),
+            "outer text"
+        ));
+
+        click_details_summary(0, cx);
+        let lines = rendered_line_texts(&view, cx);
+        assert!(contains_line(&lines, "outer text"));
+        assert!(!contains_line(&lines, "inner text"));
+
+        click_details_summary(inner_offset, cx);
+        let lines = rendered_line_texts(&view, cx);
+        assert!(contains_line(&lines, "outer text"));
+        assert!(contains_line(&lines, "inner text"));
+
+        click_details_summary(inner_offset, cx);
+        let lines = rendered_line_texts(&view, cx);
+        assert!(contains_line(&lines, "outer text"));
+        assert!(!contains_line(&lines, "inner text"));
+
+        click_details_summary(inner_offset, cx);
+        click_details_summary(0, cx);
+        assert!(!contains_line(
+            &rendered_line_texts(&view, cx),
+            "outer text"
+        ));
+    }
+
+    #[gpui::test]
+    fn test_details_renders_code_block_and_table_when_open(cx: &mut TestAppContext) {
+        let source = concat!(
+            "<details open><summary>More</summary>\n\n",
+            "```rust\nfn answer() {}\n```\n\n",
+            "| a | b |\n|---|---|\n| cell | two |\n\n",
+            "</details>\n"
+        );
+        let (view, cx) = open_details_test_window(source, cx);
+        let lines = rendered_line_texts(&view, cx);
+        assert!(contains_line(&lines, "fn answer() {}"));
+        assert!(contains_line(&lines, "cell"));
+    }
+
+    #[gpui::test]
+    fn test_details_without_summary_shows_default_label(cx: &mut TestAppContext) {
+        let source = "<details>\n\nbody\n\n</details>\n";
+        let (view, cx) = open_details_test_window(source, cx);
+        assert!(cx.debug_bounds("markdown_details_summary_0").is_some());
+        assert!(!contains_line(&rendered_line_texts(&view, cx), "body"));
     }
 
     /// Every example in the CommonMark 0.31.2 spec (https://spec.commonmark.org/0.31.2/)

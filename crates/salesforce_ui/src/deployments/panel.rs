@@ -97,6 +97,7 @@ impl DeploymentsPanel {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         let previous = self.selected_definition().map(|definition| definition.name.clone());
+        let on_save_selected = self.on_save_selected();
         match store::load_definitions(&self.root) {
             Ok(definitions) => {
                 self.definitions = definitions;
@@ -107,6 +108,7 @@ impl DeploymentsPanel {
         self.history = store::load_history(&self.root);
         self.selected = previous
             .and_then(|name| self.definitions.iter().position(|definition| definition.name == name))
+            .or(on_save_selected.then_some(self.definitions.len()))
             .or((!self.definitions.is_empty()).then_some(0));
         self.refresh_runs();
         cx.notify();
@@ -114,12 +116,18 @@ impl DeploymentsPanel {
 
     fn refresh_runs(&mut self) {
         self.selected_run = None;
-        self.runs = match self.selected_definition() {
-            Some(definition) => {
-                self.history.iter().rev().filter(|entry| entry.definition == definition.name).cloned().collect()
-            }
+        let name = match self.selected_definition() {
+            Some(definition) => Some(definition.name.as_str()),
+            None => self.on_save_selected().then_some(store::DEPLOY_ON_SAVE),
+        };
+        self.runs = match name {
+            Some(name) => self.history.iter().rev().filter(|entry| entry.definition == name).cloned().collect(),
             None => Vec::new(),
         };
+    }
+
+    fn on_save_selected(&self) -> bool {
+        self.selected == Some(self.definitions.len())
     }
 
     fn selected_definition(&self) -> Option<&Definition> {
@@ -143,6 +151,7 @@ impl DeploymentsPanel {
             mode: scope_modal::Mode::Deploy,
             contents: scope_modal::Contents::Custom,
             paths: Vec::new(),
+            org: None,
         };
         self.workspace
             .update(cx, |workspace, cx| scope_modal::open(workspace, request, window, cx))
@@ -232,16 +241,32 @@ impl DeploymentsPanel {
         cell(text, width, Color::Muted).into_any_element()
     }
 
-    fn definition_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let definition = &self.definitions[index];
-        let last = store::last_run(&self.history, &definition.name);
+    fn last_run_cell(&self, name: &str) -> gpui::Div {
+        let last = store::last_run(&self.history, name);
         let when = last.map(|entry| format!(" {}", age_label(now_secs(), entry.finished))).unwrap_or_default();
-        let last_text = last.map(|entry| format!("{}{when}", if entry.succeeded { "Succeeded" } else { "Failed" }));
-        let last_color = match last {
+        let text = last.map(|entry| format!("{}{when}", if entry.succeeded { "Succeeded" } else { "Failed" }));
+        let color = match last {
             Some(entry) if entry.succeeded => Color::Success,
             Some(_) => Color::Error,
             None => Color::Muted,
         };
+        cell(text.unwrap_or_else(|| "—".to_string()), Some(LAST_RUN_WIDTH), color)
+    }
+
+    fn on_save_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let index = self.definitions.len();
+        self.row_frame("sf-deployment-on-save", self.on_save_selected(), cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx)))
+            .child(cell(store::DEPLOY_ON_SAVE, None, Color::Default))
+            .child(cell("—", Some(ORG_WIDTH), Color::Muted))
+            .child(cell("—", Some(COUNT_WIDTH), Color::Muted))
+            .child(cell("—", Some(TESTS_WIDTH), Color::Muted))
+            .child(self.last_run_cell(store::DEPLOY_ON_SAVE))
+            .into_any_element()
+    }
+
+    fn definition_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let definition = &self.definitions[index];
         let components = match &definition.source {
             store::Source::GitDiff { since } => format!("diff {since}"),
             store::Source::Fixed => definition.components.len().to_string(),
@@ -252,7 +277,7 @@ impl DeploymentsPanel {
             .child(cell(definition.org.clone(), Some(ORG_WIDTH), Color::Default))
             .child(cell(components, Some(COUNT_WIDTH), Color::Default))
             .child(cell(definition.tests_label(), Some(TESTS_WIDTH), Color::Default))
-            .child(cell(last_text.unwrap_or_else(|| "—".to_string()), Some(LAST_RUN_WIDTH), last_color))
+            .child(self.last_run_cell(&definition.name))
             .into_any_element()
     }
 
@@ -272,6 +297,7 @@ impl DeploymentsPanel {
         self.row_frame(("sf-deployment-run", index), self.selected_run == Some(index), cx)
             .on_click(cx.listener(move |this, _, window, cx| this.open_run(index, window, cx)))
             .child(cell(store::format_time(entry.started), Some(STARTED_WIDTH), Color::Default))
+            .child(cell(entry.org.clone(), Some(ORG_WIDTH), Color::Default))
             .child(status_cell(Some(entry), Some(STATUS_WIDTH)))
             .child(cell(if entry.check_only { "Yes" } else { "No" }, Some(CHECK_WIDTH), Color::Default))
             .child(cell(store::format_duration(entry.duration_secs()), Some(DURATION_WIDTH), Color::Default))
@@ -293,7 +319,7 @@ impl Focusable for DeploymentsPanel {
 
 impl Render for DeploymentsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_selection = self.selected.is_some();
+        let has_selection = self.selected_definition().is_some();
         let button = |id: &'static str, icon: IconName, tip: &'static str, enabled: bool| {
             IconButton::new(id, icon).icon_size(IconSize::Small).disabled(!enabled).tooltip(Tooltip::text(tip))
         };
@@ -335,12 +361,22 @@ impl Render for DeploymentsPanel {
                 cx,
             ))
             .child(if self.definitions.is_empty() {
-                empty_state.flex_1().into_any_element()
+                v_flex().flex_1().child(empty_state.flex_1()).child(self.on_save_row(cx)).into_any_element()
             } else {
                 uniform_list(
                     "sf-deployments",
-                    self.definitions.len(),
-                    cx.processor(|this, range: Range<usize>, _, cx| range.map(|index| this.definition_row(index, cx)).collect::<Vec<_>>()),
+                    self.definitions.len() + 1,
+                    cx.processor(|this, range: Range<usize>, _, cx| {
+                        range
+                            .map(|index| {
+                                if index < this.definitions.len() {
+                                    this.definition_row(index, cx)
+                                } else {
+                                    this.on_save_row(cx)
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    }),
                 )
                 .track_scroll(&self.definitions_scroll)
                 .flex_1()
@@ -351,6 +387,7 @@ impl Render for DeploymentsPanel {
             .child(self.header(
                 vec![
                     Self::head("Started", Some(STARTED_WIDTH)),
+                    Self::head("Org", Some(ORG_WIDTH)),
                     Self::head("Status", Some(STATUS_WIDTH)),
                     Self::head("Check Only", Some(CHECK_WIDTH)),
                     Self::head("Duration", Some(DURATION_WIDTH)),

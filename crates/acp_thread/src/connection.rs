@@ -301,6 +301,16 @@ pub trait AgentConnection {
         None
     }
 
+    /// Agents that cannot cut a session in place can instead fork it before a user message.
+    /// Editing that message then continues in the forked session.
+    fn fork_before_message(
+        &self,
+        _session_id: &acp_v2::SessionId,
+        _cx: &App,
+    ) -> Option<Rc<dyn AgentSessionForkBefore>> {
+        None
+    }
+
     fn set_title(
         &self,
         _session_id: &acp_v2::SessionId,
@@ -355,6 +365,34 @@ impl dyn AgentConnection {
 
 pub trait AgentSessionTruncate {
     fn run(&self, client_user_message_id: ClientUserMessageId, cx: &mut App) -> Task<Result<()>>;
+}
+
+/// Identifies a user message of a thread so an agent can find the same message in its own session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkPoint {
+    /// The message ID the agent reported for this message, when it reported one.
+    pub message_id: Option<String>,
+    /// Position of the message among the thread's user messages, starting at 0.
+    pub user_message_index: usize,
+    pub user_message_count: usize,
+}
+
+pub trait AgentSessionForkBefore {
+    /// Forks the session before the user message at `point` and returns the new session's ID.
+    /// The source session stays as it is.
+    fn run(
+        &self,
+        point: ForkPoint,
+        work_dirs: PathList,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::SessionId>>;
+
+    /// Forks the whole session and returns the new session's ID. The source session stays as it is.
+    fn run_whole_session(
+        &self,
+        work_dirs: PathList,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::SessionId>>;
 }
 
 pub trait AgentSessionClientUserMessageIds {
@@ -1038,6 +1076,9 @@ mod test_support {
         supports_session_additional_directories: bool,
         supports_set_title: bool,
         supports_truncate: bool,
+        fork_before_message_session_id: Option<acp_v2::SessionId>,
+        fork_before_message_calls: Arc<Mutex<Vec<ForkPoint>>>,
+        fork_whole_session_calls: Arc<Mutex<usize>>,
         agent_id: AgentId,
         telemetry_id: SharedString,
         prompt_capabilities_rx: watch::Receiver<acp_v2::PromptCapabilities>,
@@ -1089,6 +1130,9 @@ mod test_support {
                 supports_session_additional_directories: false,
                 supports_set_title: true,
                 supports_truncate: true,
+                fork_before_message_session_id: None,
+                fork_before_message_calls: Default::default(),
+                fork_whole_session_calls: Default::default(),
                 agent_id: AgentId::new("stub"),
                 telemetry_id: "stub".into(),
                 prompt_capabilities_rx: watch::Receiver::constant(
@@ -1268,6 +1312,19 @@ mod test_support {
         pub fn with_supports_truncate(mut self, supports_truncate: bool) -> Self {
             self.supports_truncate = supports_truncate;
             self
+        }
+
+        pub fn with_fork_before_message(mut self, forked_session_id: acp_v2::SessionId) -> Self {
+            self.fork_before_message_session_id = Some(forked_session_id);
+            self
+        }
+
+        pub fn fork_before_message_calls(&self) -> Vec<ForkPoint> {
+            self.fork_before_message_calls.lock().clone()
+        }
+
+        pub fn fork_whole_session_calls(&self) -> usize {
+            *self.fork_whole_session_calls.lock()
         }
 
         pub fn with_agent_id(mut self, agent_id: AgentId) -> Self {
@@ -1600,8 +1657,48 @@ mod test_support {
             })
         }
 
+        fn fork_before_message(
+            &self,
+            _session_id: &acp_v2::SessionId,
+            _cx: &App,
+        ) -> Option<Rc<dyn AgentSessionForkBefore>> {
+            let forked_session_id = self.fork_before_message_session_id.clone()?;
+            Some(Rc::new(StubAgentSessionFork {
+                forked_session_id,
+                calls: self.fork_before_message_calls.clone(),
+                whole_session_calls: self.fork_whole_session_calls.clone(),
+            }))
+        }
+
         fn into_any(self: Rc<Self>) -> Rc<dyn Any> {
             self
+        }
+    }
+
+    struct StubAgentSessionFork {
+        forked_session_id: acp_v2::SessionId,
+        calls: Arc<Mutex<Vec<ForkPoint>>>,
+        whole_session_calls: Arc<Mutex<usize>>,
+    }
+
+    impl AgentSessionForkBefore for StubAgentSessionFork {
+        fn run(
+            &self,
+            point: ForkPoint,
+            _work_dirs: PathList,
+            _cx: &mut App,
+        ) -> Task<Result<acp_v2::SessionId>> {
+            self.calls.lock().push(point);
+            Task::ready(Ok(self.forked_session_id.clone()))
+        }
+
+        fn run_whole_session(
+            &self,
+            _work_dirs: PathList,
+            _cx: &mut App,
+        ) -> Task<Result<acp_v2::SessionId>> {
+            *self.whole_session_calls.lock() += 1;
+            Task::ready(Ok(self.forked_session_id.clone()))
         }
     }
 

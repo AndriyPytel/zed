@@ -1,11 +1,15 @@
-use crate::org::load_orgs;
+use crate::org::{Org, load_orgs};
 use crate::sf::run_sf;
 use anyhow::{Result, anyhow};
 use crate::org_selector::OrgSelector;
 use crate::panel_kit::working_directory;
-use gpui::{App, Entity, Task, TaskExt};
+use gpui::{App, Entity, Task, WeakEntity};
 use project::Project;
 use std::path::{Path, PathBuf};
+use util::ResultExt;
+use workspace::{Toast, Workspace, notifications::NotificationId};
+
+struct OrgOpenToast;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Component {
@@ -120,12 +124,88 @@ pub fn open_in_org(username: String, path: String, cwd: PathBuf, cx: &mut App) -
     open_url_task(async move { org_url(&username, &["--path", &path], &cwd).await }, cx)
 }
 
-pub fn open_record(org: &Entity<OrgSelector>, project: &Entity<Project>, id: &str, cx: &mut App) {
-    let Some(username) = org.read(cx).selected().map(|org| org.username.clone()) else {
+pub fn open_record(
+    org: &Entity<OrgSelector>,
+    project: &Entity<Project>,
+    workspace: WeakEntity<Workspace>,
+    id: &str,
+    cx: &mut App,
+) {
+    let Some(org) = org.read(cx).selected().cloned() else {
         return;
     };
     let cwd = working_directory(project, cx);
-    open_in_org(username, format!("/{id}"), cwd, cx).detach_and_log_err(cx);
+    open_org_page(org, format!("/{id}"), cwd, workspace, cx);
+}
+
+/// Opens `path` in the org; a failure is shown as a toast, with a re-login button when the login has expired.
+pub fn open_org_page(org: Org, path: String, cwd: PathBuf, workspace: WeakEntity<Workspace>, cx: &mut App) {
+    let task = open_in_org(org.username.clone(), path, cwd.clone(), cx);
+    cx.spawn(async move |cx| {
+        if let Err(error) = task.await {
+            cx.update(|cx| show_open_error(&workspace, org, cwd, error.to_string(), cx));
+        }
+    })
+    .detach();
+}
+
+pub fn is_expired_login(message: &str) -> bool {
+    message.contains("expired access/refresh token")
+}
+
+pub fn login_args<'a>(alias: Option<&'a str>, instance_url: Option<&'a str>, set_default: bool) -> Vec<&'a str> {
+    let mut args = vec!["org", "login", "web"];
+    if let Some(alias) = alias {
+        args.extend(["--alias", alias]);
+    }
+    if let Some(url) = instance_url {
+        args.extend(["--instance-url", url]);
+    }
+    if set_default {
+        args.push("--set-default");
+    }
+    args
+}
+
+pub fn logout_args(target: &str) -> Vec<&str> {
+    vec!["org", "logout", "--target-org", target, "--no-prompt"]
+}
+
+fn show_open_error(workspace: &WeakEntity<Workspace>, org: Org, cwd: PathBuf, message: String, cx: &mut App) {
+    let expired = is_expired_login(&message);
+    let weak = workspace.clone();
+    workspace
+        .update(cx, |workspace, cx| {
+            let mut toast = Toast::new(NotificationId::unique::<OrgOpenToast>(), message);
+            if expired {
+                toast = toast.on_click("Re-login", move |_, cx| re_login(org.clone(), cwd.clone(), weak.clone(), cx));
+            }
+            workspace.show_toast(toast, cx);
+        })
+        .log_err();
+}
+
+fn re_login(org: Org, cwd: PathBuf, workspace: WeakEntity<Workspace>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let outcome = {
+            let org = org.clone();
+            let cwd = cwd.clone();
+            cx.background_executor().spawn(async move { run_sf(&login_args(org.alias.as_deref(), org.instance_url.as_deref(), false), &cwd).await }).await
+        };
+        cx.update(|cx| match outcome {
+            Ok(_) => {
+                let label = org.alias.clone().unwrap_or_else(|| org.username.clone());
+                workspace
+                    .update(cx, |workspace, cx| {
+                        let id = NotificationId::unique::<OrgOpenToast>();
+                        workspace.show_toast(Toast::new(id, format!("Logged in to {label}")).autohide(), cx)
+                    })
+                    .log_err();
+            }
+            Err(error) => show_open_error(&workspace, org, cwd, error.to_string(), cx),
+        });
+    })
+    .detach();
 }
 
 async fn component_url(username: &str, file: &Path, cwd: &Path) -> Result<String> {
@@ -174,6 +254,41 @@ mod tests {
         assert_eq!(of("/p/lwc/card/card.js"), Some(Component::Lwc("card".into())));
         assert_eq!(of("/p/objects/Foo__c/fields/A__c.field-meta.xml"), Some(Component::CustomObject("Foo__c".into())));
         assert_eq!(of("/p/flows/F.flow-meta.xml"), Some(Component::Flow("F".into())));
+    }
+
+    #[test]
+    fn only_an_expired_login_offers_a_re_login() {
+        assert!(is_expired_login("Unable to refresh session due to: Error authenticating with the refresh token due to: expired access/refresh token"));
+        assert!(!is_expired_login("No default org"));
+    }
+
+    #[test]
+    fn re_login_targets_the_same_alias_and_instance() {
+        let org = |alias: Option<&str>, url: Option<&str>| Org {
+            alias: alias.map(str::to_string),
+            username: "a@x.com".into(),
+            instance_url: url.map(str::to_string),
+        };
+        let login = |org: &Org| login_args(org.alias.as_deref(), org.instance_url.as_deref(), false).join(" ");
+        assert_eq!(
+            login(&org(Some("sbx"), Some("https://x--sbx.sandbox.my.salesforce.com"))),
+            "org login web --alias sbx --instance-url https://x--sbx.sandbox.my.salesforce.com"
+        );
+        assert_eq!(login(&org(None, None)), "org login web");
+    }
+
+    #[test]
+    fn a_new_login_can_set_the_default_org() {
+        assert_eq!(
+            login_args(Some("new"), Some("https://test.salesforce.com"), true),
+            ["org", "login", "web", "--alias", "new", "--instance-url", "https://test.salesforce.com", "--set-default"]
+        );
+        assert!(!login_args(Some("new"), Some("https://test.salesforce.com"), false).contains(&"--set-default"));
+    }
+
+    #[test]
+    fn logout_skips_the_interactive_prompt() {
+        assert_eq!(logout_args("dev"), ["org", "logout", "--target-org", "dev", "--no-prompt"]);
     }
 
     #[test]

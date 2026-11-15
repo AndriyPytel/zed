@@ -1115,6 +1115,14 @@ impl Platform for MacPlatform {
         state.system_notifications.on_response(&executor, callback);
     }
 
+    fn on_system_notification_authorization_denied(&self, callback: Box<dyn FnMut()>) {
+        let mut state = self.0.lock();
+        let executor = state.foreground_executor.clone();
+        state
+            .system_notifications
+            .on_authorization_denied(&executor, callback);
+    }
+
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(MacKeyboardLayout::new())
     }

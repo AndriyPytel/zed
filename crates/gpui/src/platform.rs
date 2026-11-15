@@ -562,6 +562,14 @@ pub trait Platform: 'static {
         _ = callback;
     }
 
+    /// Registers the callback invoked when the operating system reports that
+    /// the user has not allowed this application to post system notifications.
+    ///
+    /// Implementations must invoke the callback on the main thread.
+    fn on_system_notification_authorization_denied(&self, callback: Box<dyn FnMut()>) {
+        _ = callback;
+    }
+
     fn compositor_name(&self) -> &'static str {
         ""
     }
