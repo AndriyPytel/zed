@@ -2936,14 +2936,23 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_loading_contents {
+            return;
+        }
         let fork = self
             .thread
             .update(cx, |thread, cx| thread.fork_from_user_message(entry_ix, cx));
+        self.is_loading_contents = true;
+        cx.notify();
+
         cx.spawn_in(window, async move |this, cx| {
             let forked = fork.await;
-            this.update_in(cx, |this, _window, cx| match forked {
-                Ok(session_id) => cx.emit(AcpThreadViewEvent::Forked { session_id }),
-                Err(error) => this.handle_thread_error(error, cx),
+            this.update_in(cx, |this, _window, cx| {
+                this.is_loading_contents = false;
+                match forked {
+                    Ok(session_id) => cx.emit(AcpThreadViewEvent::Forked { session_id }),
+                    Err(error) => this.handle_thread_error(error, cx),
+                }
             })
         })
         .detach_and_log_err(cx);
@@ -5500,16 +5509,15 @@ impl ThreadView {
                                                     let parent_session_id =
                                                         parent_session_id.clone();
                                                     move |_, window, cx| {
-                                                        let _ = server_view.update(
-                                                            cx,
-                                                            |server_view, cx| {
+                                                        server_view
+                                                            .update(cx, |server_view, cx| {
                                                                 server_view.navigate_to_thread(
                                                                     parent_session_id.clone(),
                                                                     window,
                                                                     cx,
                                                                 );
-                                                            },
-                                                        );
+                                                            })
+                                                            .log_err();
                                                     }
                                                 }),
                                         ),
@@ -7504,7 +7512,7 @@ impl ThreadView {
                 let copy_user_message_group: SharedString =
                     format!("copy_user_message_{entry_ix}").into();
                 let is_subagent = self.is_subagent();
-                let can_rewind = self
+                let can_edit = self
                     .thread
                     .read(cx)
                     .can_edit_message(message.client_id.as_ref(), cx);
@@ -7513,7 +7521,7 @@ impl ThreadView {
                     .source_blocks()
                     .iter()
                     .all(acp_thread::content::can_convert_to_v1);
-                let is_editable = can_rewind && source_is_representable;
+                let is_editable = can_edit && source_is_representable;
                 let can_fork = self.thread.read(cx).can_fork_before_message(cx);
                 let agent_name = if is_subagent {
                     "subagents".into()

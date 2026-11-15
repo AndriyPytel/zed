@@ -2084,14 +2084,14 @@ impl ConversationView {
                         .report_activity_completion(stop_reason, *activity_duration, cx);
                 }
                 if thread.read(cx).activity_generation() != *activity_generation {
-                    log::info!(
+                    log::debug!(
                         "no notification for session {session_id:?}: the agent started new activity before the turn stop was handled"
                     );
                     return;
                 }
                 let foreground_activity = thread.read(cx).foreground_activity();
                 if foreground_activity != ForegroundActivity::Idle {
-                    log::info!(
+                    log::debug!(
                         "no notification for session {session_id:?}: the agent is not idle ({foreground_activity:?})"
                     );
                     return;
@@ -2185,7 +2185,7 @@ impl ConversationView {
                     return;
                 }
                 if is_subagent {
-                    log::info!("no notification for session {session_id:?}: it is a subagent");
+                    log::debug!("no notification for session {session_id:?}: it is a subagent");
                     return;
                 }
 
@@ -2195,7 +2195,7 @@ impl ConversationView {
                 // is not actually idle and a notification here would fire just before the
                 // next turn starts.
                 if sent_queued_message {
-                    log::info!(
+                    log::debug!(
                         "no notification for session {session_id:?}: a queued message was sent"
                     );
                 } else {
@@ -3490,12 +3490,12 @@ impl ConversationView {
         let should_notify = !self.agent_status_visible(window, cx);
 
         if !should_notify {
-            log::info!("no notification: the window is focused and the thread is visible");
+            log::debug!("no notification: the window is focused and the thread is visible");
             return;
         }
 
         let Some(root_thread) = self.root_thread_view() else {
-            log::info!("no notification: the conversation has no root thread view");
+            log::debug!("no notification: the conversation has no root thread view");
             return;
         };
         let root_thread = root_thread.read(cx).thread.read(cx);
@@ -3521,7 +3521,7 @@ impl ConversationView {
                 );
             }
             NotifyWhenAgentWaiting::Never => {
-                log::info!("no notification: notify_when_agent_waiting is \"never\"");
+                log::debug!("no notification: notify_when_agent_waiting is \"never\"");
             }
         }
     }

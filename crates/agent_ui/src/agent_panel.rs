@@ -1739,13 +1739,15 @@ impl AgentPanel {
 
     fn open_forked_thread(
         &mut self,
-        agent: Agent,
+        conversation_view: &Entity<ConversationView>,
+        source_view: &Entity<ThreadView>,
         session_id: acp_v2::SessionId,
         edited_message: Option<Vec<acp_v2::ContentBlock>>,
-        work_dirs: Option<PathList>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let agent = conversation_view.read(cx).agent_key().clone();
+        let work_dirs = source_view.read(cx).thread.read(cx).work_dirs().cloned();
         let thread = self.create_agent_thread_with_server_for_external_session(
             agent,
             None,
@@ -4729,30 +4731,22 @@ impl AgentPanel {
                     AcpThreadViewEvent::ForkedForEdit {
                         session_id,
                         content,
-                    } => {
-                        let agent = conversation_view.read(cx).agent_key().clone();
-                        let work_dirs = view.read(cx).thread.read(cx).work_dirs().cloned();
-                        this.open_forked_thread(
-                            agent,
-                            session_id.clone(),
-                            Some(content.clone()),
-                            work_dirs,
-                            window,
-                            cx,
-                        );
-                    }
-                    AcpThreadViewEvent::Forked { session_id } => {
-                        let agent = conversation_view.read(cx).agent_key().clone();
-                        let work_dirs = view.read(cx).thread.read(cx).work_dirs().cloned();
-                        this.open_forked_thread(
-                            agent,
-                            session_id.clone(),
-                            None,
-                            work_dirs,
-                            window,
-                            cx,
-                        );
-                    }
+                    } => this.open_forked_thread(
+                        &conversation_view,
+                        view,
+                        session_id.clone(),
+                        Some(content.clone()),
+                        window,
+                        cx,
+                    ),
+                    AcpThreadViewEvent::Forked { session_id } => this.open_forked_thread(
+                        &conversation_view,
+                        view,
+                        session_id.clone(),
+                        None,
+                        window,
+                        cx,
+                    ),
                     AcpThreadViewEvent::Interacted => {
                         let Some(thread_id) = this.active_thread_id(cx) else {
                             return;
