@@ -12,6 +12,8 @@
     <dict>
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/bin:/bin</string>
+        <key>MYGA_TICKET_PY</key>
+        <string>__TICKET_PY__</string>
     </dict>
     <key>StartCalendarInterval</key>
     <dict>

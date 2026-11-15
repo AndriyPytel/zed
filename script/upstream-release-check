@@ -3,9 +3,11 @@
 
 Run daily at 10:00 by launchd. Install (writes outside the repo, so the owner does it):
 
-    sed "s|__REPO__|$PWD|" script/upstream-release-check.plist \\
+    sed -e "s|__REPO__|$PWD|" -e "s|__TICKET_PY__|$MYGA_TICKET_PY|" script/upstream-release-check.plist \\
         > ~/Library/LaunchAgents/dev.zed-fork.upstream-release-check.plist
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.zed-fork.upstream-release-check.plist
+
+MYGA_TICKET_PY is the path to myga's trackers/youtrack/ticket.py.
 
 Check it: `launchctl print gui/$(id -u)/dev.zed-fork.upstream-release-check`.
 Run once by hand: `launchctl kickstart gui/$(id -u)/dev.zed-fork.upstream-release-check`.
@@ -22,7 +24,6 @@ import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-TICKET_PY = "/Users/apytel/Projects/myga/trackers/youtrack/ticket.py"
 STABLE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -88,8 +89,9 @@ def create_ticket(title, body, env):
     with tempfile.NamedTemporaryFile("w", suffix=".md") as body_file:
         body_file.write(body)
         body_file.flush()
+        ticket_py = os.environ["MYGA_TICKET_PY"]
         output = run(
-            ["python3", TICKET_PY, "create", "ZED", "Feature", title, "-f", body_file.name], env
+            ["python3", ticket_py, "create", "ZED", "Feature", title, "-f", body_file.name], env
         )
     return re.search(r"\bZED-\d+\b", output).group(0)
 
