@@ -1865,12 +1865,18 @@ impl acp_thread::AgentSessionForkBefore for PrimeSessionFork {
         cx.spawn(async move |cx| {
             // The daemon cuts a session in place, so it cuts a copy and the open session stays whole.
             let copy = fork_session(&connection, source_session_id, directories).await?;
+            let copy_session_id = copy.session_id.clone();
             let forked_session_id = cx
                 .background_spawn(async move {
                     let mut daemon = prime_daemon::connect(&socket_path).await?;
                     prime_daemon::fork_before_message(&mut daemon, &copy.session_id.0, &point).await
                 })
-                .await?;
+                .await
+                .inspect_err(|error| {
+                    log::error!(
+                        "Forking before a message failed; the copied session {copy_session_id:?} was left behind: {error:#}"
+                    );
+                })?;
             Ok(acp_v2::SessionId::new(forked_session_id))
         })
     }
