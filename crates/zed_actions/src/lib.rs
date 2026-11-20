@@ -894,17 +894,39 @@ pub mod wsl_actions {
 
 pub mod preview {
     pub mod markdown {
-        use gpui::actions;
+        use gpui::{Action, actions};
+        use schemars::JsonSchema;
+        use serde::Deserialize;
 
         actions!(
             markdown,
             [
-                /// Opens a markdown preview for the current file.
+                /// Shows only the markdown preview in the current tab.
                 OpenPreview,
-                /// Opens a markdown preview in a split pane.
+                /// Shows the editor and the markdown preview side by side in the current tab.
                 OpenPreviewToTheSide,
+                /// Cycles the current markdown tab through Editor, Split and Preview.
+                CycleViewMode,
             ]
         );
+
+        /// How a markdown tab shows its file.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+        #[serde(rename_all = "snake_case")]
+        pub enum ViewMode {
+            #[default]
+            Editor,
+            Split,
+            Preview,
+        }
+
+        /// Sets how the current markdown tab shows its file.
+        #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
+        #[action(namespace = markdown)]
+        #[serde(deny_unknown_fields)]
+        pub struct SetViewMode {
+            pub mode: ViewMode,
+        }
     }
 
     pub mod svg {
@@ -1151,14 +1173,15 @@ pub mod salesforce {
             let Ok(project) = serde_json::from_str::<serde_json::Value>(&text) else {
                 return false;
             };
-            project["packageDirectories"].as_array().is_some_and(|dirs| {
-                dirs.iter()
-                    .filter_map(|dir| dir["path"].as_str())
-                    .any(|dir| path.starts_with(root.join(dir)))
-            })
+            project["packageDirectories"]
+                .as_array()
+                .is_some_and(|dirs| {
+                    dirs.iter()
+                        .filter_map(|dir| dir["path"].as_str())
+                        .any(|dir| path.starts_with(root.join(dir)))
+                })
         })
     }
-
 
     /// Creates a Salesforce ApexClass in the given directory.
     #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
