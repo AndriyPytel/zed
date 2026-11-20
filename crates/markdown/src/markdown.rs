@@ -6,6 +6,13 @@ pub mod parser;
 mod path_range;
 pub mod record_id;
 mod selection;
+#[cfg(target_os = "macos")]
+mod webview;
+#[cfg(not(target_os = "macos"))]
+mod webview {
+    #[derive(Default)]
+    pub(crate) struct WebViews;
+}
 
 use base64::Engine as _;
 use gpui::EdgesRefinement;
@@ -533,6 +540,7 @@ pub struct Markdown {
     context_menu_selected_markdown: Option<SharedString>,
     search_highlights: Rc<[Range<usize>]>,
     active_search_highlight: Option<usize>,
+    webviews: webview::WebViews,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -751,6 +759,7 @@ impl Markdown {
             context_menu_selected_markdown: None,
             search_highlights: Rc::default(),
             active_search_highlight: None,
+            webviews: Default::default(),
         };
         this.parse(cx);
         this

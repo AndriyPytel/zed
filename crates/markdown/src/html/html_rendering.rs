@@ -1,16 +1,18 @@
 use std::ops::Range;
 
 use gpui::{
-    App, FontStyle, FontWeight, StrikethroughStyle, TextAlign, TextStyleRefinement, UnderlineStyle,
+    App, canvas, FontStyle, FontWeight, StrikethroughStyle, TextAlign, TextStyleRefinement, UnderlineStyle,
 };
 use pulldown_cmark::Alignment;
 use ui::prelude::*;
 
 use crate::html::html_parser::{
-    HtmlHighlightStyle, HtmlImage, HtmlParagraph, HtmlParagraphChunk, ParsedHtmlBlock,
+    HtmlHighlightStyle, HtmlImage, HtmlWebView, HtmlParagraph, HtmlParagraphChunk, ParsedHtmlBlock,
     ParsedHtmlElement, ParsedHtmlList, ParsedHtmlListItemType, ParsedHtmlTable, ParsedHtmlTableRow,
     ParsedHtmlText,
 };
+#[cfg(target_os = "macos")]
+use crate::webview::arm_sweep;
 use crate::{MarkdownElement, MarkdownElementBuilder};
 
 pub(crate) struct HtmlSourceAllocator {
@@ -138,7 +140,57 @@ impl MarkdownElement {
             ParsedHtmlElement::Image(image) => {
                 self.render_html_image(image, builder, cx);
             }
+            ParsedHtmlElement::WebView(web_view) => {
+                let key = source_allocator.allocate(1).start;
+                self.render_html_web_view(web_view, key, builder, cx);
+            }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn render_html_web_view(
+        &self,
+        web_view: &HtmlWebView,
+        key: usize,
+        builder: &mut MarkdownElementBuilder,
+        cx: &App,
+    ) {
+        let markdown = self.markdown.clone();
+        let content = web_view.content.clone();
+        let element = div()
+            .w_full()
+            .h(px(web_view.height))
+            .mb_2()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().colors().border)
+            .overflow_hidden()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        let needs_sweep = markdown.update(cx, |markdown, _| {
+                            markdown.webviews.place(key, &content, window, bounds)
+                        });
+                        if needs_sweep {
+                            arm_sweep(markdown.clone(), window);
+                        }
+                    },
+                )
+                .size_full(),
+            );
+        builder.push_sourced_element(web_view.source_range.clone(), element.into_any_element());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn render_html_web_view(
+        &self,
+        web_view: &HtmlWebView,
+        _key: usize,
+        builder: &mut MarkdownElementBuilder,
+        _cx: &App,
+    ) {
+        builder.push_text(&web_view.src, web_view.source_range.clone());
     }
 
     fn render_html_list(

@@ -1220,6 +1220,7 @@ enum InputModality {
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) invalidator: WindowInvalidator,
+    draw_count: u64,
     pub(crate) removed: bool,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     pub(crate) display_id: Option<DisplayId>,
@@ -2351,6 +2352,7 @@ impl Window {
         Ok(Window {
             handle,
             invalidator,
+            draw_count: 0,
             removed: false,
             platform_window,
             display_id,
@@ -2942,6 +2944,12 @@ impl Window {
     pub fn request_animation_frame(&self) {
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
+    }
+
+    /// Number of draws started so far; lets native overlays tell whether they were painted
+    /// in the latest draw.
+    pub fn draw_count(&self) -> u64 {
+        self.draw_count
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -3658,6 +3666,7 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        self.draw_count += 1;
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]

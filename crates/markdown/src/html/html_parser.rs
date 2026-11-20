@@ -24,7 +24,27 @@ pub(crate) enum ParsedHtmlElement {
     BlockQuote(ParsedHtmlBlockQuote),
     Paragraph(ParsedHtmlParagraph),
     Image(HtmlImage),
+    WebView(HtmlWebView),
 }
+
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq))]
+pub(crate) enum WebViewContent {
+    Url(SharedString),
+    InlineHtml(SharedString),
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq))]
+pub(crate) struct HtmlWebView {
+    pub source_range: Range<usize>,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub src: SharedString,
+    pub content: WebViewContent,
+    pub height: f32,
+}
+
+const DEFAULT_WEBVIEW_HEIGHT: f32 = 360.;
 
 #[derive(Debug, Clone)]
 #[cfg_attr(test, derive(PartialEq))]
@@ -45,6 +65,7 @@ impl ParsedHtmlElement {
                 HtmlParagraphChunk::Image(image) => image.source_range.clone(),
             },
             Self::Image(image) => image.source_range.clone(),
+            Self::WebView(web_view) => web_view.source_range.clone(),
         })
     }
 }
@@ -265,6 +286,12 @@ fn parse_html_node(
                 if let Some(image) = extract_image(source_range, attrs) {
                     elements.push(ParsedHtmlElement::Image(image));
                 }
+            } else if name.local == local_name!("iframe") || name.local == local_name!("video") {
+                elements.push(extract_web_view(
+                    source_range,
+                    attrs,
+                    name.local == local_name!("video"),
+                ));
             } else if name.local == local_name!("p")
                 || (matches!(name.local, local_name!("div") | local_name!("span"))
                     && !has_block_children(node))
@@ -787,6 +814,74 @@ fn extract_image(source_range: Range<usize>, attrs: &RefCell<Vec<Attribute>>) ->
     Some(image)
 }
 
+fn is_allowed_webview_url(url: &str) -> bool {
+    let url = url.trim();
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if scheme.eq_ignore_ascii_case("https") {
+        return true;
+    }
+    let host = authority.split(':').next().unwrap_or_default();
+    scheme.eq_ignore_ascii_case("http")
+        && (host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1")
+}
+
+fn video_page(src: &str) -> String {
+    let src = src
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;");
+    format!(
+        "<body style=\"margin:0;background:#000\"><video src=\"{src}\" controls autoplay muted \
+         loop playsinline style=\"width:100%;height:100%;object-fit:contain\"></video></body>"
+    )
+}
+
+fn extract_web_view(
+    source_range: Range<usize>,
+    attrs: &RefCell<Vec<Attribute>>,
+    is_video: bool,
+) -> ParsedHtmlElement {
+    let src = attr_value(attrs, local_name!("src")).unwrap_or_default();
+    if !is_allowed_webview_url(&src) {
+        let links = if src.starts_with("http://") || src.starts_with("https://") {
+            vec![(0..src.len(), SharedString::from(src.clone()))]
+        } else {
+            Vec::new()
+        };
+        return ParsedHtmlElement::Paragraph(ParsedHtmlParagraph {
+            text_align: None,
+            contents: vec![HtmlParagraphChunk::Text(ParsedHtmlText {
+                source_range,
+                highlights: Vec::new(),
+                links,
+                contents: src.into(),
+            })],
+        });
+    }
+
+    let height = attr_value(attrs, local_name!("height"))
+        .and_then(|height| height.trim_end_matches("px").trim().parse::<f32>().ok())
+        .filter(|height| *height > 0.)
+        .unwrap_or(DEFAULT_WEBVIEW_HEIGHT);
+    let content = if is_video {
+        WebViewContent::InlineHtml(video_page(&src).into())
+    } else {
+        WebViewContent::Url(src.clone().into())
+    };
+    ParsedHtmlElement::WebView(HtmlWebView {
+        source_range,
+        src: src.into(),
+        content,
+        height,
+    })
+}
+
 fn extract_html_list(
     node: &Node,
     ordered: bool,
@@ -926,6 +1021,83 @@ fn extract_html_table(node: &Node, source_range: Range<usize>) -> Option<ParsedH
 mod tests {
     use super::*;
     use gpui::TextAlign;
+
+    fn parse_single(html: &str) -> ParsedHtmlElement {
+        let parsed = parse_html_block(html, 0..html.len()).unwrap();
+        assert_eq!(parsed.children.len(), 1);
+        parsed.children[0].clone()
+    }
+
+    #[test]
+    fn parses_iframe_as_web_view() {
+        let ParsedHtmlElement::WebView(web_view) =
+            parse_single("<iframe src=\"https://example.com/page\"></iframe>")
+        else {
+            panic!("expected web view");
+        };
+        assert_eq!(
+            web_view.content,
+            WebViewContent::Url("https://example.com/page".into())
+        );
+        assert_eq!(web_view.height, DEFAULT_WEBVIEW_HEIGHT);
+    }
+
+    #[test]
+    fn parses_iframe_height() {
+        let ParsedHtmlElement::WebView(web_view) =
+            parse_single("<iframe src=\"http://localhost:8799/\" height=\"200\"></iframe>")
+        else {
+            panic!("expected web view");
+        };
+        assert_eq!(web_view.height, 200.);
+    }
+
+    #[test]
+    fn parses_video_as_inline_html_web_view() {
+        let ParsedHtmlElement::WebView(web_view) =
+            parse_single("<video src=\"http://127.0.0.1:8799/demo.mp4\"></video>")
+        else {
+            panic!("expected web view");
+        };
+        let WebViewContent::InlineHtml(page) = web_view.content else {
+            panic!("expected inline html");
+        };
+        assert!(page.contains("src=\"http://127.0.0.1:8799/demo.mp4\""));
+        assert!(page.contains("<video"));
+    }
+
+    #[test]
+    fn disallowed_web_view_urls_are_not_web_views() {
+        for src in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "http://example.com/",
+            "http://localhost@evil.com/",
+            "https://",
+            "",
+        ] {
+            for tag in ["iframe", "video"] {
+                let element = parse_single(&format!("<{tag} src=\"{src}\"></{tag}>"));
+                assert!(
+                    matches!(element, ParsedHtmlElement::Paragraph(_)),
+                    "{tag} {src}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn disallowed_http_web_view_falls_back_to_link() {
+        let ParsedHtmlElement::Paragraph(paragraph) =
+            parse_single("<iframe src=\"http://example.com/\"></iframe>")
+        else {
+            panic!("expected paragraph");
+        };
+        let HtmlParagraphChunk::Text(text) = &paragraph.contents[0] else {
+            panic!("expected text");
+        };
+        assert_eq!(text.links.len(), 1);
+    }
 
     #[test]
     fn parses_html_styled_text() {

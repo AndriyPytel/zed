@@ -11011,7 +11011,10 @@ dependencies = [
  "markup5ever_rcdom",
  "mermaid_render",
  "node_runtime",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "pulldown-cmark 0.13.4",
+ "raw-window-handle",
  "settings",
  "smallvec",
  "stacksafe",
@@ -11020,6 +11023,7 @@ dependencies = [
  "theme_settings",
  "ui",
  "util",
+ "wry",
 ]
 
 [[package]]
