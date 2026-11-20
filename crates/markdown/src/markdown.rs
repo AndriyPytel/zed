@@ -4,6 +4,7 @@ mod inline_html;
 mod mermaid;
 pub mod parser;
 mod path_range;
+pub mod path_links;
 pub mod record_id;
 mod selection;
 
@@ -1958,6 +1959,68 @@ impl MarkdownElement {
         self
     }
 
+    /// Pushes `text` with file paths the resolver accepts turned into links.
+    /// Returns false, pushing nothing, when `text` contains no such path.
+    fn push_text_with_path_links(
+        &self,
+        builder: &mut MarkdownElementBuilder,
+        text: &str,
+        range: Range<usize>,
+        highlights: Option<&ResolvedHighlights>,
+        cx: &App,
+    ) -> bool {
+        let Some(resolver) = self.code_span_link.as_ref() else {
+            return false;
+        };
+        if !builder.code_block_stack.is_empty()
+            || builder.link_depth > 0
+            || self.style.prevent_mouse_interaction
+        {
+            return false;
+        }
+        let links: Vec<_> = path_links::find_path_candidates(text)
+            .into_iter()
+            .filter_map(|candidate| {
+                let url = resolver(&text[candidate.clone()], cx)?;
+                Some((candidate, url))
+            })
+            .collect();
+        if links.is_empty() {
+            return false;
+        }
+
+        let mut cursor = 0;
+        for (candidate, url) in links {
+            if candidate.start > cursor {
+                builder.push_highlighted_text(
+                    &text[cursor..candidate.start],
+                    range.start + cursor..range.start + candidate.start,
+                    highlights,
+                );
+            }
+            let link_range = range.start + candidate.start..range.start + candidate.end;
+            builder.push_link(url.clone(), link_range.clone());
+            let link_style = self
+                .style
+                .link_callback
+                .as_ref()
+                .and_then(|callback| callback(url.as_ref(), cx))
+                .unwrap_or_else(|| self.style.link.clone());
+            builder.push_text_style(link_style);
+            builder.push_highlighted_text(&text[candidate.clone()], link_range, None);
+            builder.pop_text_style();
+            cursor = candidate.end;
+        }
+        if cursor < text.len() {
+            builder.push_highlighted_text(
+                &text[cursor..],
+                range.start + cursor..range.end,
+                highlights,
+            );
+        }
+        true
+    }
+
     fn push_markdown_code_span(
         &self,
         builder: &mut MarkdownElementBuilder,
@@ -3455,11 +3518,19 @@ impl Element for MarkdownElement {
                     if let Some(current_code_block_text) = &mut current_code_block_text {
                         current_code_block_text.push_str(text);
                     }
-                    builder.push_highlighted_text(
+                    if !self.push_text_with_path_links(
+                        &mut builder,
                         text,
                         range.clone(),
                         parsed_markdown.code_block_highlights.get(&event_index),
-                    );
+                        cx,
+                    ) {
+                        builder.push_highlighted_text(
+                            text,
+                            range.clone(),
+                            parsed_markdown.code_block_highlights.get(&event_index),
+                        );
+                    }
                 }
                 MarkdownEvent::SubstitutedText(text) => {
                     if let Some(current_code_block_text) = &mut current_code_block_text {
@@ -7532,6 +7603,29 @@ mod tests {
         let diagnostic = "    | { a: string }";
         assert!(has_code_block(diagnostic));
         assert!(!has_code_block(&Markdown::escape(diagnostic)));
+    }
+
+    #[gpui::test]
+    fn test_plain_text_paths_become_links(cx: &mut TestAppContext) {
+        let rendered = render_markdown_with_code_span_link(
+            "Файл /tmp/a.rs:12, а ще /nope/b.rs і `/tmp/a.rs` та https://x.dev/c.rs\n\n```\n/tmp/a.rs\n```\n\n[/tmp/a.rs](https://y.dev)",
+            |text, _| text.starts_with("/tmp/a.rs").then(|| format!("file://{text}").into()),
+            cx,
+        );
+        let urls: Vec<_> = rendered
+            .links
+            .iter()
+            .map(|link| link.destination_url.to_string())
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "file:///tmp/a.rs:12",
+                "file:///tmp/a.rs",
+                "https://x.dev/c.rs",
+                "https://y.dev"
+            ]
+        );
     }
 
     #[gpui::test]

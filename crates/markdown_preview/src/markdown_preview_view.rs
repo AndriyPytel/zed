@@ -1104,6 +1104,18 @@ impl MarkdownPreviewView {
             project = Some(project_entity);
         }
 
+        let worktree_roots: Vec<PathBuf> = project
+            .as_ref()
+            .map(|project| {
+                project
+                    .read(cx)
+                    .visible_worktrees(cx)
+                    .map(|worktree| worktree.read(cx).abs_path().to_path_buf())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let path_link_resolver = PreviewPathLinkResolver::new(self.base_directory.clone(), worktree_roots);
+
         let markdown_style = if let Some(theme) = preview_theme {
             MarkdownStyle::themed_with_overrides(
                 MarkdownFont::Preview,
@@ -1125,6 +1137,7 @@ impl MarkdownPreviewView {
             })
             .scroll_handle(self.scroll_handle.clone())
             .show_root_block_markers()
+            .on_code_span_link(move |text, _| path_link_resolver.resolve(text))
             .image_resolver({
                 let base_directory = self.base_directory.clone();
                 move |dest_url, cx| {
@@ -1296,6 +1309,64 @@ fn handle_url_click(
     }
 }
 
+fn existing_local_path(text: &str, base_directories: &[&Path]) -> Option<PathBuf> {
+    let (path, _, _) = markdown::path_links::split_position(text);
+    let expanded = markdown::path_links::expand_home(path);
+    let candidates: Vec<PathBuf> = if expanded.is_absolute() {
+        vec![expanded]
+    } else {
+        base_directories.iter().map(|base| base.join(&expanded)).collect()
+    };
+    candidates.into_iter().find_map(|candidate| {
+        let candidate = util::paths::normalize_lexically(&candidate).ok()?;
+        candidate.exists().then_some(candidate)
+    })
+}
+
+/// A local file or directory that Zed cannot show as a tab, to open with the system default app.
+fn system_open_path(text: &str, base_directory: Option<&Path>) -> Option<PathBuf> {
+    let path = existing_local_path(text, base_directory.as_slice())?;
+    (markdown::path_links::classify_open_target(&path) == markdown::path_links::OpenTarget::System)
+        .then_some(path)
+}
+
+/// Resolves plain-text and code-span paths in a preview to absolute paths, memoized.
+struct PreviewPathLinkResolver {
+    base_directories: Vec<PathBuf>,
+    cache: std::cell::RefCell<std::collections::HashMap<String, Option<SharedString>>>,
+}
+
+impl PreviewPathLinkResolver {
+    fn new(base_directory: Option<PathBuf>, worktree_roots: Vec<PathBuf>) -> Self {
+        Self {
+            base_directories: base_directory.into_iter().chain(worktree_roots).collect(),
+            cache: Default::default(),
+        }
+    }
+
+    fn resolve(&self, text: &str) -> Option<SharedString> {
+        let text = text.trim();
+        if let Some(cached) = self.cache.borrow().get(text) {
+            return cached.clone();
+        }
+        let (_, row, column) = markdown::path_links::split_position(text);
+        let bases: Vec<&Path> = self.base_directories.iter().map(PathBuf::as_path).collect();
+        let resolved = existing_local_path(text, &bases).map(|path| {
+            let mut url = path.to_string_lossy().into_owned();
+            for part in [row, column].into_iter().flatten() {
+                url.push_str(&format!(":{part}"));
+            }
+            SharedString::from(url)
+        });
+        let mut cache = self.cache.borrow_mut();
+        if cache.len() >= 2048 {
+            cache.clear();
+        }
+        cache.insert(text.to_string(), resolved.clone());
+        resolved
+    }
+}
+
 fn open_preview_url(
     url: SharedString,
     fragment: Option<SharedString>,
@@ -1306,6 +1377,13 @@ fn open_preview_url(
     cx: &mut App,
 ) {
     let decoded_path = urlencoding::decode(&url).unwrap_or_else(|_| Cow::Borrowed(&url));
+
+    if !decoded_path.contains("://")
+        && let Some(path) = system_open_path(&decoded_path, base_directory.as_deref())
+    {
+        cx.open_with_system(&path);
+        return;
+    }
 
     // Only `://` URLs skip local handling (a scheme check would misclassify `main.rs:2`); ambiguous links like `tel:123` are tried as files first, then fall back to the URL handler.
     if !decoded_path.contains("://") {

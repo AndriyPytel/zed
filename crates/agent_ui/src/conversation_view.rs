@@ -4126,22 +4126,32 @@ impl AgentCodeSpanResolver {
                 }
 
                 let abs_path = worktree.absolutize(&relative_path);
-                let mention = match path_with_position.row.and_then(|row| row.checked_sub(1)) {
-                    Some(line) => MentionUri::Selection {
-                        abs_path: Some(abs_path),
-                        line_range: line..=line,
-                        column: path_with_position
-                            .column
-                            .map(|column| column.saturating_sub(1)),
-                    },
-                    None => MentionUri::File { abs_path },
-                };
-
-                return Some(mention.to_uri().to_string().into());
+                return Some(file_mention(abs_path, &path_with_position).to_uri().to_string().into());
             }
         }
 
-        None
+        if !project.is_local() {
+            return None;
+        }
+        let expanded = markdown::path_links::expand_home(&candidate_path.to_string_lossy());
+        let candidates: Vec<PathBuf> = if expanded.is_absolute() {
+            vec![expanded]
+        } else {
+            project
+                .visible_worktrees(cx)
+                .map(|worktree| worktree.read(cx).abs_path().join(&expanded))
+                .collect()
+        };
+        candidates.into_iter().find_map(|path| {
+            let path = util::paths::normalize_lexically(&path).ok()?;
+            let metadata = std::fs::metadata(&path).ok()?;
+            let mention = if metadata.is_dir() {
+                MentionUri::Directory { abs_path: path }
+            } else {
+                file_mention(path, &path_with_position)
+            };
+            Some(mention.to_uri().to_string().into())
+        })
     }
 
     fn candidate_relative_paths(
@@ -4197,6 +4207,17 @@ impl AgentCodeSpanResolver {
         path.extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| !extension.is_empty())
+    }
+}
+
+fn file_mention(abs_path: PathBuf, position: &PathWithPosition) -> MentionUri {
+    match position.row.and_then(|row| row.checked_sub(1)) {
+        Some(line) => MentionUri::Selection {
+            abs_path: Some(abs_path),
+            line_range: line..=line,
+            column: position.column.map(|column| column.saturating_sub(1)),
+        },
+        None => MentionUri::File { abs_path },
     }
 }
 
@@ -4930,6 +4951,43 @@ pub(crate) mod tests {
                 column: None,
             }
         );
+    }
+
+    #[gpui::test]
+    async fn test_agent_code_span_resolver_resolves_paths_outside_worktrees(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+
+        let outside = tempfile::tempdir().unwrap();
+        let file = outside.path().join("notes.txt");
+        std::fs::write(&file, "hi").unwrap();
+        std::fs::create_dir(outside.path().join("dir")).unwrap();
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(util::path!("/project"), json!({})).await;
+        let project = Project::test(fs, [Path::new(util::path!("/project"))], cx).await;
+        let resolver = cx.update(|cx| AgentCodeSpanResolver::new(&project.downgrade(), cx));
+        let resolve = |text: String| {
+            cx.update(|cx| resolver.try_resolve(&text, cx))
+                .map(|uri| MentionUri::parse(&uri, PathStyle::local()).unwrap())
+        };
+
+        assert_eq!(
+            resolve(format!("{}:12", file.display())),
+            Some(MentionUri::Selection {
+                abs_path: Some(file.clone()),
+                line_range: 11..=11,
+                column: None,
+            })
+        );
+        assert_eq!(
+            resolve(format!("{}/dir/", outside.path().display())),
+            Some(MentionUri::Directory {
+                abs_path: outside.path().join("dir")
+            })
+        );
+        assert_eq!(resolve(format!("{}/missing.txt", outside.path().display())), None);
     }
 
     #[gpui::test]
