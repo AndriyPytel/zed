@@ -2862,7 +2862,12 @@ impl Element for MarkdownElement {
         let mut rendered_mermaid_block = false;
         let mut rendered_metadata_block = false;
         let mut folded_details_depth = 0usize;
+        let mut merged_text_events = 0;
         for (index, (range, event)) in parsed_markdown.events.iter().enumerate() {
+            if merged_text_events > 0 {
+                merged_text_events -= 1;
+                continue;
+            }
             let event_index = MarkdownEventIndex(index);
             if folded_details_depth > 0 {
                 match event {
@@ -3514,6 +3519,18 @@ impl Element for MarkdownElement {
                     _ => log::debug!("unsupported markdown tag end: {:?}", tag),
                 },
                 MarkdownEvent::Text => {
+                    let mut range = range.clone();
+                    if self.code_span_link.is_some() && builder.code_block_stack.is_empty() {
+                        while let Some((next_range, MarkdownEvent::Text)) =
+                            parsed_markdown.events.get(index + 1 + merged_text_events)
+                        {
+                            if next_range.start != range.end {
+                                break;
+                            }
+                            range.end = next_range.end;
+                            merged_text_events += 1;
+                        }
+                    }
                     let text = &parsed_markdown.source[range.clone()];
                     if let Some(current_code_block_text) = &mut current_code_block_text {
                         current_code_block_text.push_str(text);
@@ -7626,6 +7643,22 @@ mod tests {
                 "https://y.dev"
             ]
         );
+    }
+
+    #[gpui::test]
+    fn test_home_path_split_by_tilde_event_becomes_link(cx: &mut TestAppContext) {
+        let rendered = render_markdown_with_code_span_link(
+            "Home: ~/Projects/a.txt.",
+            |text, _| text.starts_with("~/").then(|| format!("file://{text}").into()),
+            cx,
+        );
+        let urls: Vec<_> = rendered
+            .links
+            .iter()
+            .map(|link| link.destination_url.to_string())
+            .collect();
+        assert_eq!(urls, ["file://~/Projects/a.txt"]);
+        assert_eq!(rendered.links[0].source_range, 6..22);
     }
 
     #[gpui::test]
