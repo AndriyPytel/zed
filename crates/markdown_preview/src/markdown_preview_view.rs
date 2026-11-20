@@ -1556,6 +1556,10 @@ fn resolve_preview_image(
         cx,
     )
     .or_else(|| local_file(&decoded))
+    .or_else(|| {
+        let joined = base_directory?.join(&decoded);
+        local_file(joined.to_str()?)
+    })
 }
 
 fn resolve_workspace_preview_image(

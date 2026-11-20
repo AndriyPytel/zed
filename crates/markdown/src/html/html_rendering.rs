@@ -9,8 +9,10 @@ use ui::prelude::*;
 use crate::html::html_parser::{
     HtmlHighlightStyle, HtmlImage, HtmlWebView, HtmlParagraph, HtmlParagraphChunk, ParsedHtmlBlock,
     ParsedHtmlElement, ParsedHtmlList, ParsedHtmlListItemType, ParsedHtmlTable, ParsedHtmlTableRow,
-    ParsedHtmlText,
+    ParsedHtmlText, WebViewContent,
 };
+#[cfg(target_os = "macos")]
+use crate::html::html_parser::video_page;
 #[cfg(target_os = "macos")]
 use crate::webview::paint_web_view;
 use crate::{MarkdownElement, MarkdownElementBuilder};
@@ -155,11 +157,47 @@ impl MarkdownElement {
         builder: &mut MarkdownElementBuilder,
         cx: &App,
     ) {
-        let markdown_id = self.markdown.entity_id();
-        let content = web_view.content.clone();
+        match self.web_view_element(web_view, key, cx) {
+            Some(element) => builder.push_sourced_element(web_view.source_range.clone(), element),
+            None => builder.push_text(&web_view.src, web_view.source_range.clone()),
+        }
+    }
+
+    /// `None` when a local `src` cannot be resolved.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn web_view_element(
+        &self,
+        web_view: &HtmlWebView,
+        key: usize,
+        cx: &App,
+    ) -> Option<gpui::AnyElement> {
+        let mut web_view = web_view.clone();
+        if let WebViewContent::LocalFile { is_video } = web_view.content {
+            let source = self.image_resolver.as_ref()?(&web_view.src, cx)?;
+            let gpui::ImageSource::Resource(gpui::Resource::Path(path)) = source else {
+                return None;
+            };
+            let (root, name) = crate::local_files::root_of(&path)?;
+            let url = crate::local_files::url_for(&name);
+            web_view.content = if is_video {
+                WebViewContent::InlineHtml(video_page(&url).into())
+            } else {
+                WebViewContent::Url(url.into())
+            };
+            web_view.local_root = Some(root);
+        }
+        let markdown = self.markdown.clone();
+        let height = if web_view.auto_height {
+            markdown
+                .read(cx)
+                .web_view_height(key)
+                .unwrap_or(web_view.height)
+        } else {
+            web_view.height
+        };
         let element = div()
             .w_full()
-            .h(px(web_view.height))
+            .h(px(height))
             .mb_2()
             .rounded_md()
             .border_1()
@@ -168,13 +206,13 @@ impl MarkdownElement {
             .child(
                 canvas(
                     |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        paint_web_view(markdown_id, key, &content, window, bounds);
+                    move |bounds, _, window, cx| {
+                        paint_web_view(&markdown, key, &web_view, window, cx, bounds);
                     },
                 )
                 .size_full(),
             );
-        builder.push_sourced_element(web_view.source_range.clone(), element.into_any_element());
+        Some(element.into_any_element())
     }
 
     #[cfg(not(target_os = "macos"))]

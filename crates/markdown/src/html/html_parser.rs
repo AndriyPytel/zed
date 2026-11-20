@@ -32,6 +32,8 @@ pub(crate) enum ParsedHtmlElement {
 pub(crate) enum WebViewContent {
     Url(SharedString),
     InlineHtml(SharedString),
+    /// A `src` that looks like a local path or `file://` URL; the host resolves it at render time.
+    LocalFile { is_video: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +44,10 @@ pub(crate) struct HtmlWebView {
     pub src: SharedString,
     pub content: WebViewContent,
     pub height: f32,
+    /// The page reports its own height, so `height` is only the initial value.
+    pub auto_height: bool,
+    /// Directory the native view may serve `zed-local://` files from.
+    pub local_root: Option<std::path::PathBuf>,
 }
 
 const DEFAULT_WEBVIEW_HEIGHT: f32 = 360.;
@@ -831,7 +837,7 @@ fn is_allowed_webview_url(url: &str) -> bool {
         && (host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1")
 }
 
-fn video_page(src: &str) -> String {
+pub(crate) fn video_page(src: &str) -> String {
     let src = src
         .replace('&', "&amp;")
         .replace('"', "&quot;")
@@ -870,21 +876,29 @@ fn extract_web_view(
     }
 }
 
-/// `None` when `src` is not allowed to be loaded in a web view.
+pub(crate) fn is_local_webview_src(src: &str) -> bool {
+    let src = src.trim();
+    !src.is_empty() && !src.starts_with("//") && (src.starts_with("file://") || !src.contains(':'))
+}
+
+/// `None` when `src` is neither an allowed URL nor a possible local path.
 pub(crate) fn web_view(
     source_range: Range<usize>,
     src: &str,
     height: Option<&str>,
     is_video: bool,
 ) -> Option<HtmlWebView> {
-    if !is_allowed_webview_url(src) {
+    let is_local = is_local_webview_src(src);
+    if !is_local && !is_allowed_webview_url(src) {
         return None;
     }
     let height = height
         .and_then(|height| height.trim_end_matches("px").trim().parse::<f32>().ok())
         .filter(|height| *height > 0.)
         .unwrap_or(DEFAULT_WEBVIEW_HEIGHT);
-    let content = if is_video {
+    let content = if is_local {
+        WebViewContent::LocalFile { is_video }
+    } else if is_video {
         WebViewContent::InlineHtml(video_page(src).into())
     } else {
         WebViewContent::Url(src.to_string().into())
@@ -894,6 +908,8 @@ pub(crate) fn web_view(
         src: src.to_string().into(),
         content,
         height,
+        auto_height: false,
+        local_root: None,
     })
 }
 
@@ -1084,8 +1100,9 @@ mod tests {
     #[test]
     fn disallowed_web_view_urls_are_not_web_views() {
         for src in [
-            "file:///etc/passwd",
             "javascript:alert(1)",
+            "ftp://host/x",
+            "//host/x",
             "http://example.com/",
             "http://localhost@evil.com/",
             "https://",
@@ -1098,6 +1115,18 @@ mod tests {
                     "{tag} {src}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn local_looking_srcs_are_deferred_to_the_host() {
+        for src in ["/abs/page.html", "file:///abs/page.html", "../rel/page.html", "a.html"] {
+            let ParsedHtmlElement::WebView(web_view) =
+                parse_single(&format!("<iframe src=\"{src}\"></iframe>"))
+            else {
+                panic!("expected web view for {src}");
+            };
+            assert_eq!(web_view.content, WebViewContent::LocalFile { is_video: false });
         }
     }
 

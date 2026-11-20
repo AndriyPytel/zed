@@ -408,6 +408,7 @@ pub(crate) fn parse_markdown_with_options(
                                 content_range: range.clone(),
                                 line_count: 1,
                                 is_fenced_closed: false,
+                                html_preview: false,
                             },
                         }
                     }
@@ -427,13 +428,15 @@ pub(crate) fn parse_markdown_with_options(
                             .filter(|c| *c == b'\n')
                             .count();
 
+                        let info = info.trim();
+                        let (info, html_preview) = split_html_preview(info);
                         let metadata = CodeBlockMetadata {
                             content_range,
                             line_count,
                             is_fenced_closed,
+                            html_preview,
                         };
 
-                        let info = info.trim();
                         let kind = if info.is_empty() {
                             has_untagged_code_block = true;
                             CodeBlockKind::Fenced
@@ -1057,6 +1060,20 @@ pub struct CodeBlockMetadata {
     pub content_range: Range<usize>,
     pub line_count: usize,
     pub is_fenced_closed: bool,
+    /// Info string was `html preview`.
+    pub html_preview: bool,
+}
+
+fn split_html_preview(info: &str) -> (&str, bool) {
+    let mut words = info.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some(language), Some(modifier), None)
+            if language.eq_ignore_ascii_case("html") && modifier.eq_ignore_ascii_case("preview") =>
+        {
+            (language, true)
+        }
+        _ => (info, false),
+    }
 }
 
 fn extract_code_content_range(text: &str) -> Range<usize> {
@@ -1602,6 +1619,7 @@ mod tests {
                                 content_range: 8..34,
                                 line_count: 3,
                                 is_fenced_closed: true,
+                                html_preview: false,
                             }
                         })
                     ),
@@ -1631,6 +1649,7 @@ mod tests {
                                 content_range: 4..16,
                                 line_count: 1,
                                 is_fenced_closed: false,
+                                html_preview: false,
                             }
                         })
                     ),
@@ -2197,6 +2216,31 @@ mod tests {
             assert_eq!(tags.len(), 2, "{input:?}: {tags:?}");
             assert!(tags[0].starts_with("<video") || tags[0].starts_with("<iframe"));
         }
+    }
+
+    fn code_block_start(source: &str) -> (CodeBlockKind, bool) {
+        parse_markdown_with_options(source, false, false, false)
+            .events
+            .into_iter()
+            .find_map(|(_, event)| match event {
+                Start(CodeBlock { kind, metadata }) => Some((kind, metadata.html_preview)),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn test_html_preview_info_string() {
+        let html = CodeBlockKind::FencedLang("html".into());
+        assert_eq!(code_block_start("```html preview\n<b>x</b>\n```"), (html.clone(), true));
+        assert_eq!(code_block_start("```HTML  Preview\n<b>x</b>\n```"),
+            (CodeBlockKind::FencedLang("HTML".into()), true)
+        );
+        assert_eq!(code_block_start("```html\n<b>x</b>\n```"), (html, false));
+        assert_eq!(
+            code_block_start("```rust preview\nfn f() {}\n```"),
+            (CodeBlockKind::FencedLang("rust preview".into()), false)
+        );
     }
 
     fn details_events(source: &str) -> Vec<MarkdownEvent> {

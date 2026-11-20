@@ -1,13 +1,22 @@
 use std::ptr::NonNull;
 
-use gpui::{Bounds, ElementId, EntityId, Pixels, Window, px};
+use std::path::PathBuf;
+
+use futures::{StreamExt as _, channel::mpsc};
+use gpui::{App, Bounds, ElementId, Entity, Pixels, Task, Window, px};
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
 
-use crate::html::html_parser::WebViewContent;
+use crate::{
+    Markdown,
+    html::html_parser::{HtmlWebView, WebViewContent},
+    local_files,
+};
+
+const REPORT_HEIGHT_SCRIPT: &str = "(function(){var p=function(){window.ipc.postMessage(''+Math.ceil(document.documentElement.getBoundingClientRect().height))};addEventListener('load',p);addEventListener('DOMContentLoaded',function(){new ResizeObserver(p).observe(document.documentElement);p()})})();";
 
 struct Container(NonNull<std::ffi::c_void>);
 
@@ -23,10 +32,18 @@ struct NativeWebView {
     parent: *mut AnyObject,
     container: Retained<AnyObject>,
     webview: wry::WebView,
+    _height_task: Option<Task<()>>,
 }
 
 impl NativeWebView {
-    fn new(window: &Window, content: &WebViewContent) -> Option<Self> {
+    fn new(
+        window: &Window,
+        cx: &App,
+        markdown: &Entity<Markdown>,
+        key: usize,
+        web_view: &HtmlWebView,
+    ) -> Option<Self> {
+        let content = &web_view.content;
         let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
             return None;
         };
@@ -44,11 +61,39 @@ impl NativeWebView {
             let _: () = msg_send![parent, addSubview: &*container];
         }
         let ptr = NonNull::new(Retained::as_ptr(&container) as *mut _)?;
-        let builder = wry::WebViewBuilder::new();
-        let builder = match content {
+        let mut builder = wry::WebViewBuilder::new();
+        builder = match content {
             WebViewContent::Url(url) => builder.with_url(url.as_ref()),
             WebViewContent::InlineHtml(html) => builder.with_html(html.as_ref()),
+            WebViewContent::LocalFile { .. } => return None,
         };
+        if let Some(root) = web_view.local_root.clone() {
+            builder = builder.with_custom_protocol(local_files::SCHEME.into(), move |_, request| {
+                serve_local_file(&root, &request)
+            });
+        }
+        let mut height_task = None;
+        if web_view.auto_height {
+            let (sender, mut receiver) = mpsc::unbounded::<f32>();
+            builder = builder
+                .with_initialization_script(REPORT_HEIGHT_SCRIPT)
+                .with_ipc_handler(move |request| {
+                    if let Ok(height) = request.body().trim().parse::<f32>() {
+                        sender.unbounded_send(height).ok();
+                    }
+                });
+            let markdown = markdown.downgrade();
+            height_task = Some(window.spawn(cx, async move |cx| {
+                while let Some(height) = receiver.next().await {
+                    if markdown
+                        .update(cx, |markdown, cx| markdown.set_web_view_height(key, height, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
         let webview = match builder.build_as_child(&Container(ptr)) {
             Ok(webview) => webview,
             Err(error) => {
@@ -63,6 +108,7 @@ impl NativeWebView {
             parent,
             container,
             webview,
+            _height_task: height_task,
         })
     }
 
@@ -104,6 +150,24 @@ impl NativeWebView {
     }
 }
 
+fn serve_local_file(
+    root: &PathBuf,
+    request: &wry::http::Request<Vec<u8>>,
+) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let range = request
+        .headers()
+        .get("range")
+        .and_then(|value| value.to_str().ok());
+    let served = local_files::respond(root, request.uri().path(), range);
+    let mut response = wry::http::Response::builder().status(served.status);
+    for (name, value) in served.headers {
+        response = response.header(name, value);
+    }
+    response
+        .body(served.body.into())
+        .unwrap_or_else(|_| wry::http::Response::new(Default::default()))
+}
+
 impl Drop for NativeWebView {
     fn drop(&mut self) {
         unsafe {
@@ -116,19 +180,20 @@ impl Drop for NativeWebView {
 /// element state, so it is dropped (and removed from the window) as soon as a frame no longer
 /// accesses it; frames that replay a cached view's paint keep it alive.
 pub(crate) fn paint_web_view(
-    markdown_id: EntityId,
+    markdown: &Entity<Markdown>,
     key: usize,
-    content: &WebViewContent,
+    web_view: &HtmlWebView,
     window: &mut Window,
+    cx: &App,
     bounds: Bounds<Pixels>,
 ) {
     let clip = bounds.intersect(&window.content_mask().bounds);
-    window.with_id(markdown_id.as_u64(), |window| {
+    window.with_id(markdown.entity_id().as_u64(), |window| {
         window.with_global_id(ElementId::from(("markdown-web-view", key)), |id, window| {
             window.with_element_state::<Option<NativeWebView>, _>(id, |state, window| {
                 let native = state
                     .flatten()
-                    .or_else(|| NativeWebView::new(window, content));
+                    .or_else(|| NativeWebView::new(window, cx, markdown, key, web_view));
                 if let Some(native) = &native {
                     if clip.size.width > px(0.) && clip.size.height > px(0.) {
                         native.place(bounds, clip);
