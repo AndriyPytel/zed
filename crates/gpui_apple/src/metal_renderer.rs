@@ -499,6 +499,8 @@ impl MetalRenderer {
     }
 
     pub fn set_presents_with_transaction(&mut self, presents_with_transaction: bool) {
+        let presents_with_transaction =
+            presents_with_transaction || std::env::var_os("GPUI_PRESENT_WITH_TRANSACTION").is_some();
         self.presents_with_transaction = presents_with_transaction;
         if let Some(layer) = &self.layer {
             layer.setPresentsWithTransaction(presents_with_transaction);
@@ -592,6 +594,26 @@ impl MetalRenderer {
     }
 
     pub fn draw(&mut self, scene: &Scene) {
+        if std::env::var_os("GPUI_PRESENT_WITH_TRANSACTION").is_some()
+            && !self.presents_with_transaction
+        {
+            self.set_presents_with_transaction(true);
+        }
+        let t0 = std::time::Instant::now();
+        self.draw_inner(scene);
+        if std::env::var_os("GPUI_FRAME_TIMING").is_some() {
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            static SUM: AtomicU64 = AtomicU64::new(0);
+            static N: AtomicU64 = AtomicU64::new(0);
+            SUM.fetch_add(t0.elapsed().as_micros() as u64, Relaxed);
+            let n = N.fetch_add(1, Relaxed) + 1;
+            if n % 50 == 0 {
+                eprintln!("FRAME_TIMING avg_us={} frames={n}", SUM.load(Relaxed) / n);
+            }
+        }
+    }
+
+    fn draw_inner(&mut self, scene: &Scene) {
         let layer = match &self.layer {
             Some(l) => l.clone(),
             None => {

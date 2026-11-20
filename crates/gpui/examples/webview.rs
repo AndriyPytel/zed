@@ -105,6 +105,8 @@ mod host {
             let (w, h) = (f32::from(clip.size.width) as f64, f32::from(clip.size.height) as f64);
             let y = if flipped { y } else { parent_bounds.size.height - (y + h) };
             unsafe {
+                let _: () = msg_send![class!(CATransaction), begin];
+                let _: () = msg_send![class!(CATransaction), setDisableActions: true];
                 let _: () = msg_send![&*self.container, setFrame: NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))];
                 let _: () = msg_send![&*self.container, setHidden: false];
             }
@@ -118,6 +120,7 @@ mod host {
                 )
                 .into(),
             });
+            unsafe { let _: () = msg_send![class!(CATransaction), commit]; }
         }
     }
 }
@@ -143,6 +146,7 @@ impl Render for Webview {
             let travel = 270.0_f32;
             let d = (anim_start.elapsed().as_secs_f32() * 600.0) % (2. * travel);
             let y = if d < travel { d } else { 2. * travel - d };
+            CUR_Y.store((y * 1000.) as u32, std::sync::atomic::Ordering::Relaxed);
             self.scroll.set_offset(point(px(0.), px(-y)));
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -176,8 +180,8 @@ impl Render for Webview {
                             window.with_content_mask(None, |window| {
                                 window.paint_quad(gpui::fill(
                                     Bounds::new(
-                                        point(bounds.origin.x, bounds.origin.y - px(2.)),
-                                        size(bounds.size.width, px(2.)),
+                                        point(bounds.origin.x + bounds.size.width, bounds.origin.y - px(6.)),
+                                        size(px(40.), px(6.)),
                                     ),
                                     gpui::rgb(0xff00ff),
                                 ));
@@ -186,11 +190,13 @@ impl Render for Webview {
                     },
                 )
                 .h(px(320.))
-                .w_full(),
+                .w(if anim { gpui::Length::from(px(640.)) } else { gpui::relative(1.).into() }),
             )
             .children((0..20).map(|i| div().h(px(28.)).px_2().child(format!("row {i} below"))))
     }
 }
+
+static CUR_Y: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn sync(
     slot: &Rc<RefCell<Option<host::WebSlot>>>,
@@ -216,7 +222,11 @@ fn sync(
                 for i in 0..30 {
                     seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                     std::thread::sleep(std::time::Duration::from_millis(60 + (seed >> 40) % 400));
+                    let ld = || CUR_Y.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.;
+                    let (y0, t0) = (ld(), std::time::Instant::now());
                     host::snapshot(wid, &format!("{dir}/s{i:02}.png"));
+                    let (y1, dt) = (ld(), t0.elapsed().as_secs_f32());
+                    eprintln!("SNAP {i} y0 {y0} y1 {y1} dt {dt}");
                 }
                 std::process::exit(0);
             });
