@@ -11,6 +11,25 @@ use gpui_platform::application;
 
 #[cfg(target_os = "macos")]
 mod host {
+    pub fn snapshot(wid: u32, path: &str) {
+        #[repr(C)]
+        struct CGRect { x: f64, y: f64, w: f64, h: f64 }
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGWindowListCreateImage(r: CGRect, opt: u32, wid: u32, img: u32) -> *mut AnyObject;
+        }
+        unsafe {
+            let img = CGWindowListCreateImage(CGRect { x: f64::INFINITY, y: f64::INFINITY, w: 0., h: 0. }, 8, wid, 1);
+            if img.is_null() { eprintln!("snapshot: null image"); return; }
+            let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
+            let rep: *mut AnyObject = msg_send![rep, initWithCGImage: img];
+            let data: *mut AnyObject = msg_send![rep, representationUsingType: 4usize, properties: std::ptr::null::<AnyObject>()];
+            let cpath = std::ffi::CString::new(path).unwrap();
+            let ns: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: cpath.as_ptr()];
+            let _: bool = msg_send![data, writeToFile: ns, atomically: true];
+        }
+    }
+
     use gpui::{Bounds, Pixels, Window};
     use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -64,24 +83,13 @@ mod host {
         }
 
 
-        pub fn snapshot(&self, path: &str) {
-            #[repr(C)]
-            struct CGRect { x: f64, y: f64, w: f64, h: f64 }
-            #[link(name = "CoreGraphics", kind = "framework")]
-            unsafe extern "C" {
-                fn CGWindowListCreateImage(r: CGRect, opt: u32, wid: u32, img: u32) -> *mut AnyObject;
-            }
+        pub fn window_number(&self) -> u32 {
             unsafe {
                 let win: *mut AnyObject = msg_send![self.parent, window];
+                let _: () = msg_send![win, setLevel: 3isize];
+                let _: () = msg_send![win, orderFrontRegardless];
                 let wid: isize = msg_send![win, windowNumber];
-                let img = CGWindowListCreateImage(CGRect { x: f64::INFINITY, y: f64::INFINITY, w: 0., h: 0. }, 8, wid as u32, 1);
-                if img.is_null() { eprintln!("snapshot: null image"); return; }
-                let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
-                let rep: *mut AnyObject = msg_send![rep, initWithCGImage: img];
-                let data: *mut AnyObject = msg_send![rep, representationUsingType: 4usize, properties: std::ptr::null::<AnyObject>()];
-                let cpath = std::ffi::CString::new(path).unwrap();
-                let ns: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: cpath.as_ptr()];
-                let _: bool = msg_send![data, writeToFile: ns, atomically: true];
+                wid as u32
             }
         }
 
@@ -114,20 +122,37 @@ mod host {
     }
 }
 
+const BAR_HTML: &str = "<body style='margin:0;background:#fff'><div style='height:20px;background:#00c000'></div></body>";
+
 const VIDEO_HTML: &str = "<body style='margin:0;background:#222'><video src='http://localhost:8799/demo.mp4' controls autoplay muted style='width:100%'></video><p style='color:white'>inline html variant</p></body>";
 
 struct Webview {
     scroll: ScrollHandle,
     slot: Rc<RefCell<Option<host::WebSlot>>>,
+    start: Option<std::time::Instant>,
 }
 
 impl Render for Webview {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         if std::env::var("SCROLL_Y").is_ok() {
             let y: f32 = std::env::var("SCROLL_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(0.);
             self.scroll.set_offset(point(px(0.), px(-y)));
         }
+        let anim_start = *self.start.get_or_insert_with(std::time::Instant::now);
+        if std::env::var("SCROLL_ANIM").is_ok() {
+            let travel = 270.0_f32;
+            let d = (anim_start.elapsed().as_secs_f32() * 600.0) % (2. * travel);
+            let y = if d < travel { d } else { 2. * travel - d };
+            self.scroll.set_offset(point(px(0.), px(-y)));
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n % 30 == 0 { eprintln!("frame {n} t {:.2} y {y}", anim_start.elapsed().as_secs_f32()); }
+            window.request_animation_frame();
+        }
         let slot = self.slot.clone();
+        let slot_pre = self.slot.clone();
+        let place_in_prepaint = std::env::var("PLACE").is_ok_and(|v| v == "prepaint");
+        let anim = std::env::var("SCROLL_ANIM").is_ok();
         let video = std::env::var("WEBVIEW_VARIANT").is_ok_and(|v| v == "video");
         div()
             .size_full()
@@ -138,28 +163,25 @@ impl Render for Webview {
             .children((0..10).map(|i| div().h(px(28.)).px_2().child(format!("row {i} above"))))
             .child(
                 canvas(
-                    |_, _, _| (),
+                    move |bounds: Bounds<Pixels>, window, _| {
+                        if place_in_prepaint {
+                            sync(&slot_pre, bounds, window, video, anim);
+                        }
+                    },
                     move |bounds: Bounds<Pixels>, _, window, _| {
-                        let mut slot = slot.borrow_mut();
-                        let slot = slot.get_or_insert_with(|| {
-                            if video {
-                                host::WebSlot::new(window, None, Some(VIDEO_HTML))
-                            } else {
-                                host::WebSlot::new(window, Some("https://example.com"), None)
-                            }
-                        });
-                        let mask = window.content_mask().bounds;
-                        let clip = bounds.intersect(&mask);
-                        let visible = clip.size.width > px(0.) && clip.size.height > px(0.);
-                        slot.place(bounds, visible.then_some(clip));
-                        if let Ok(path) = std::env::var("SNAPSHOT") {
-                            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-                            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                            let t = START.get_or_init(std::time::Instant::now);
-                            if t.elapsed().as_secs() >= 5 && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                                slot.snapshot(&path);
-                            }
-                            window.request_animation_frame();
+                        if !place_in_prepaint {
+                            sync(&slot, bounds, window, video, anim);
+                        }
+                        if anim {
+                            window.with_content_mask(None, |window| {
+                                window.paint_quad(gpui::fill(
+                                    Bounds::new(
+                                        point(bounds.origin.x, bounds.origin.y - px(2.)),
+                                        size(bounds.size.width, px(2.)),
+                                    ),
+                                    gpui::rgb(0xff00ff),
+                                ));
+                            });
                         }
                     },
                 )
@@ -168,6 +190,43 @@ impl Render for Webview {
             )
             .children((0..20).map(|i| div().h(px(28.)).px_2().child(format!("row {i} below"))))
     }
+}
+
+fn sync(
+    slot: &Rc<RefCell<Option<host::WebSlot>>>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    video: bool,
+    anim: bool,
+) {
+    let mut slot = slot.borrow_mut();
+    let slot = slot.get_or_insert_with(|| {
+        let s = if anim {
+            host::WebSlot::new(window, None, Some(BAR_HTML))
+        } else if video {
+            host::WebSlot::new(window, None, Some(VIDEO_HTML))
+        } else {
+            host::WebSlot::new(window, Some("https://example.com"), None)
+        };
+        if let Ok(dir) = std::env::var("SNAP_DIR") {
+            let wid = s.window_number();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let mut seed = 12345u64;
+                for i in 0..30 {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    std::thread::sleep(std::time::Duration::from_millis(60 + (seed >> 40) % 400));
+                    host::snapshot(wid, &format!("{dir}/s{i:02}.png"));
+                }
+                std::process::exit(0);
+            });
+        }
+        s
+    });
+    let mask = window.content_mask().bounds;
+    let clip = bounds.intersect(&mask);
+    let visible = clip.size.width > px(0.) && clip.size.height > px(0.);
+    slot.place(bounds, visible.then_some(clip));
 }
 
 fn main() {
@@ -179,9 +238,22 @@ fn main() {
                 ..Default::default()
             },
             |_, cx| {
-                cx.new(|_| Webview {
+                cx.new(|cx| {
+                    if std::env::var("SCROLL_ANIM").is_ok() {
+                        cx.spawn(async move |this, cx| loop {
+                            cx.background_executor().timer(std::time::Duration::from_millis(8)).await;
+                            static T: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                            let t = T.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if t % 100 == 0 { eprintln!("tick {t}"); }
+                            if this.update(cx, |_, cx| cx.notify()).is_err() { break; }
+                        })
+                        .detach();
+                    }
+                    Webview {
                     scroll: ScrollHandle::new(),
                     slot: Rc::new(RefCell::new(None)),
+                    start: None,
+                    }
                 })
             },
         )
