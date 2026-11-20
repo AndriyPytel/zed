@@ -6,6 +6,13 @@ pub mod parser;
 mod path_range;
 pub mod record_id;
 mod selection;
+#[cfg(target_os = "macos")]
+mod local_files;
+pub(crate) const MIN_AUTO_WEBVIEW_HEIGHT: f32 = 40.;
+pub(crate) const MAX_AUTO_WEBVIEW_HEIGHT: f32 = 1200.;
+pub(crate) const DEFAULT_AUTO_WEBVIEW_HEIGHT: f32 = 200.;
+#[cfg(target_os = "macos")]
+mod webview;
 
 use base64::Engine as _;
 use gpui::EdgesRefinement;
@@ -524,6 +531,8 @@ pub struct Markdown {
     mermaid_views: HashMap<usize, MermaidViewState>,
     copied_code_blocks: HashSet<ElementId>,
     wrapped_code_blocks: HashSet<usize>,
+    html_previews: HashMap<usize, bool>,
+    web_view_heights: HashMap<usize, f32>,
     /// Open state the user chose for a `<details>` block, keyed by the source offset of its
     /// opening tag. Blocks without an entry use their default (see `details_default_open`).
     details_open: HashMap<usize, bool>,
@@ -744,6 +753,8 @@ impl Markdown {
             mermaid_views: HashMap::default(),
             copied_code_blocks: HashSet::default(),
             wrapped_code_blocks: HashSet::default(),
+            html_previews: HashMap::default(),
+            web_view_heights: HashMap::default(),
             details_open: HashMap::default(),
             code_block_scroll_handles: BTreeMap::default(),
             context_menu_link: None,
@@ -771,6 +782,35 @@ impl Markdown {
 
     fn is_code_block_wrapped(&self, id: usize) -> bool {
         self.wrapped_code_blocks.contains(&id)
+    }
+
+    fn is_html_previewing(&self, source_offset: usize, default: bool) -> bool {
+        self.html_previews
+            .get(&source_offset)
+            .copied()
+            .unwrap_or(default)
+    }
+
+    fn toggle_html_preview(&mut self, source_offset: usize, default: bool) {
+        let showing = self.is_html_previewing(source_offset, default);
+        self.html_previews.insert(source_offset, !showing);
+    }
+
+    pub(crate) fn web_view_height(&self, key: usize) -> Option<f32> {
+        self.web_view_heights.get(&key).copied()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_web_view_height(&mut self, key: usize, height: f32, cx: &mut Context<Self>) {
+        let height = height.clamp(MIN_AUTO_WEBVIEW_HEIGHT, MAX_AUTO_WEBVIEW_HEIGHT);
+        if self
+            .web_view_heights
+            .get(&key)
+            .is_none_or(|current| (current - height).abs() >= 1.)
+        {
+            self.web_view_heights.insert(key, height);
+            cx.notify();
+        }
     }
 
     fn toggle_code_block_wrap(&mut self, id: usize) {
@@ -2797,6 +2837,7 @@ impl Element for MarkdownElement {
         let mut current_img_block_range: Option<Range<usize>> = None;
         let mut handled_html_block = false;
         let mut rendered_mermaid_block = false;
+        let mut current_html_block: Option<(usize, bool)> = None;
         let mut rendered_metadata_block = false;
         let mut folded_details_depth = 0usize;
         for (index, (range, event)) in parsed_markdown.events.iter().enumerate() {
@@ -2929,7 +2970,55 @@ impl Element for MarkdownElement {
                                 markdown_end,
                             );
                         }
-                        MarkdownTag::CodeBlock { kind, .. } => {
+                        MarkdownTag::CodeBlock { kind, metadata } => {
+                            current_html_block = None;
+                            if cfg!(target_os = "macos")
+                                && parse_html
+                                && matches!(kind, CodeBlockKind::FencedLang(language) if language.eq_ignore_ascii_case("html"))
+                            {
+                                let default_preview = metadata.html_preview;
+                                let previewing = self.markdown.read(cx).is_html_previewing(
+                                    range.start,
+                                    default_preview,
+                                );
+                                #[cfg(target_os = "macos")]
+                                if previewing {
+                                    let web_view = html::html_parser::HtmlWebView {
+                                        source_range: range.clone(),
+                                        src: SharedString::default(),
+                                        content: html::html_parser::WebViewContent::InlineHtml(
+                                            parsed_markdown.source[metadata.content_range.clone()]
+                                                .to_string()
+                                                .into(),
+                                        ),
+                                        height: DEFAULT_AUTO_WEBVIEW_HEIGHT,
+                                        auto_height: true,
+                                        local_root: None,
+                                    };
+                                    if let Some(web_view) =
+                                        self.web_view_element(&web_view, range.start, cx)
+                                    {
+                                        let toggle = render_html_preview_toggle(
+                                            range.start,
+                                            "Code",
+                                            default_preview,
+                                            self.markdown.clone(),
+                                        );
+                                        builder.push_sourced_element(
+                                            range.clone(),
+                                            v_flex()
+                                                .w_full()
+                                                .child(h_flex().justify_end().child(toggle))
+                                                .child(web_view)
+                                                .into_any_element(),
+                                        );
+                                        rendered_mermaid_block = true;
+                                        continue;
+                                    }
+                                }
+                                let _ = previewing;
+                                current_html_block = Some((range.start, default_preview));
+                            }
                             if render_mermaid_diagrams
                                 && let Some(mermaid_diagram) =
                                     parsed_markdown.mermaid_diagrams.get(&range.start)
@@ -3339,13 +3428,15 @@ impl Element for MarkdownElement {
 
                         let code = current_code_block_text.take().unwrap_or_default();
 
+                        let html_block = current_html_block.take();
                         if let CodeBlockRenderer::Default {
                             copy_button_visibility,
                             wrap_button_visibility,
                             ..
                         } = &self.code_block_renderer
                             && (*copy_button_visibility != CopyButtonVisibility::Hidden
-                                || *wrap_button_visibility != WrapButtonVisibility::Hidden)
+                                || *wrap_button_visibility != WrapButtonVisibility::Hidden
+                                || html_block.is_some())
                         {
                             let copy_button_visibility = *copy_button_visibility;
                             let wrap_button_visibility = *wrap_button_visibility;
@@ -3374,6 +3465,14 @@ impl Element for MarkdownElement {
                                         },
                                         |this| this.top_1p5().right_1p5(),
                                     )
+                                    .when_some(html_block, |this, (start, default_preview)| {
+                                        this.child(render_html_preview_toggle(
+                                            start,
+                                            "Preview",
+                                            default_preview,
+                                            self.markdown.clone(),
+                                        ))
+                                    })
                                     .when(
                                         wrap_button_visibility != WrapButtonVisibility::Hidden,
                                         |this| {
@@ -3520,6 +3619,30 @@ impl Element for MarkdownElement {
                         continue;
                     }
                     if parse_html && let Some(tag) = inline_html::parse_inline_tag(html) {
+                        if tag.is_web_view() {
+                            if !tag.closing {
+                                let src = tag.attrs.get("src").map(String::as_str).unwrap_or("");
+                                let height = tag.attrs.get("height").map(String::as_str);
+                                let is_video = tag.name == "video";
+                                if let Some(web_view) =
+                                    html::html_parser::web_view(range.clone(), src, height, is_video)
+                                {
+                                    self.render_html_web_view(&web_view, range.start, &mut builder, cx);
+                                } else if src.starts_with("http://") || src.starts_with("https://") {
+                                    let url = SharedString::from(src.to_string());
+                                    let style = self.style.link.clone();
+                                    builder.link_depth += 1;
+                                    builder.push_link(url, range.clone());
+                                    builder.push_text_style(style);
+                                    builder.push_text(src, range.clone());
+                                    builder.pop_text_style();
+                                    builder.link_depth -= 1;
+                                } else {
+                                    builder.push_text(src, range.clone());
+                                }
+                            }
+                            continue;
+                        }
                         if tag.name == "img" {
                             let source = tag.attrs.get("src").and_then(|src| {
                                 self.image_resolver
@@ -3783,6 +3906,27 @@ fn heading_level_style(
         pulldown_cmark::HeadingLevel::H5 => styles.h5.as_ref(),
         pulldown_cmark::HeadingLevel::H6 => styles.h6.as_ref(),
     }
+}
+
+fn render_html_preview_toggle(
+    start: usize,
+    label: &'static str,
+    default_preview: bool,
+    markdown: Entity<Markdown>,
+) -> impl IntoElement {
+    let id = ElementId::NamedChild(
+        Arc::new(ElementId::from(("html-preview-toggle", markdown.entity_id()))),
+        start.to_string().into(),
+    );
+    Button::new(id, label)
+        .label_size(LabelSize::Small)
+        .color(Color::Muted)
+        .on_click(move |_event, _window, cx| {
+            markdown.update(cx, |markdown, cx| {
+                markdown.toggle_html_preview(start, default_preview);
+                cx.notify();
+            });
+        })
 }
 
 fn render_wrap_code_block_button(

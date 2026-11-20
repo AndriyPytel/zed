@@ -1,16 +1,20 @@
 use std::ops::Range;
 
 use gpui::{
-    App, FontStyle, FontWeight, StrikethroughStyle, TextAlign, TextStyleRefinement, UnderlineStyle,
+    App, canvas, FontStyle, FontWeight, StrikethroughStyle, TextAlign, TextStyleRefinement, UnderlineStyle,
 };
 use pulldown_cmark::Alignment;
 use ui::prelude::*;
 
 use crate::html::html_parser::{
-    HtmlHighlightStyle, HtmlImage, HtmlParagraph, HtmlParagraphChunk, ParsedHtmlBlock,
+    HtmlHighlightStyle, HtmlImage, HtmlWebView, HtmlParagraph, HtmlParagraphChunk, ParsedHtmlBlock,
     ParsedHtmlElement, ParsedHtmlList, ParsedHtmlListItemType, ParsedHtmlTable, ParsedHtmlTableRow,
-    ParsedHtmlText,
+    ParsedHtmlText, WebViewContent,
 };
+#[cfg(target_os = "macos")]
+use crate::html::html_parser::video_page;
+#[cfg(target_os = "macos")]
+use crate::webview::paint_web_view;
 use crate::{MarkdownElement, MarkdownElementBuilder};
 
 pub(crate) struct HtmlSourceAllocator {
@@ -138,7 +142,88 @@ impl MarkdownElement {
             ParsedHtmlElement::Image(image) => {
                 self.render_html_image(image, builder, cx);
             }
+            ParsedHtmlElement::WebView(web_view) => {
+                let key = source_allocator.allocate(1).start;
+                self.render_html_web_view(web_view, key, builder, cx);
+            }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn render_html_web_view(
+        &self,
+        web_view: &HtmlWebView,
+        key: usize,
+        builder: &mut MarkdownElementBuilder,
+        cx: &App,
+    ) {
+        match self.web_view_element(web_view, key, cx) {
+            Some(element) => builder.push_sourced_element(web_view.source_range.clone(), element),
+            None => builder.push_text(&web_view.src, web_view.source_range.clone()),
+        }
+    }
+
+    /// `None` when a local `src` cannot be resolved.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn web_view_element(
+        &self,
+        web_view: &HtmlWebView,
+        key: usize,
+        cx: &App,
+    ) -> Option<gpui::AnyElement> {
+        let mut web_view = web_view.clone();
+        if let WebViewContent::LocalFile { is_video } = web_view.content {
+            let source = self.image_resolver.as_ref()?(&web_view.src, cx)?;
+            let gpui::ImageSource::Resource(gpui::Resource::Path(path)) = source else {
+                return None;
+            };
+            let (root, name) = crate::local_files::root_of(&path)?;
+            let url = crate::local_files::url_for(&name);
+            web_view.content = if is_video {
+                WebViewContent::InlineHtml(video_page(&url).into())
+            } else {
+                WebViewContent::Url(url.into())
+            };
+            web_view.local_root = Some(root);
+        }
+        let markdown = self.markdown.clone();
+        let height = if web_view.auto_height {
+            markdown
+                .read(cx)
+                .web_view_height(key)
+                .unwrap_or(web_view.height)
+        } else {
+            web_view.height
+        };
+        let element = div()
+            .w_full()
+            .h(px(height))
+            .mb_2()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().colors().border)
+            .overflow_hidden()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        paint_web_view(&markdown, key, &web_view, window, cx, bounds);
+                    },
+                )
+                .size_full(),
+            );
+        Some(element.into_any_element())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn render_html_web_view(
+        &self,
+        web_view: &HtmlWebView,
+        _key: usize,
+        builder: &mut MarkdownElementBuilder,
+        _cx: &App,
+    ) {
+        builder.push_text(&web_view.src, web_view.source_range.clone());
     }
 
     fn render_html_list(

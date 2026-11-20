@@ -1532,6 +1532,45 @@ fn resolve_preview_image(
     client_path_style: PathStyle,
     cx: &App,
 ) -> Option<ImageSource> {
+    let is_local = !project.is_some_and(|project| project.read(cx).is_remote());
+    let decoded = urlencoding::decode(dest_url)
+        .map(|decoded| decoded.into_owned())
+        .unwrap_or_else(|_| dest_url.to_string());
+    let local_file = |path: &str| {
+        let double_separator = path.starts_with("//") || path.starts_with("\\\\");
+        let path = Path::new(path);
+        (is_local && !double_separator && client_path_style.has_root(path) && path.exists())
+            .then(|| ImageSource::Resource(Resource::Path(Arc::from(path))))
+    };
+
+    if let Some(path) = decoded.strip_prefix("file://") {
+        return local_file(path);
+    }
+    resolve_workspace_preview_image(
+        dest_url,
+        base_directory,
+        workspace_directory,
+        project,
+        source_project_path,
+        client_path_style,
+        cx,
+    )
+    .or_else(|| local_file(&decoded))
+    .or_else(|| {
+        let joined = base_directory?.join(&decoded);
+        local_file(joined.to_str()?)
+    })
+}
+
+fn resolve_workspace_preview_image(
+    dest_url: &str,
+    base_directory: Option<&Path>,
+    workspace_directory: Option<&Path>,
+    project: Option<&Entity<Project>>,
+    source_project_path: Option<&ProjectPath>,
+    client_path_style: PathStyle,
+    cx: &App,
+) -> Option<ImageSource> {
     if dest_url.starts_with("data:") {
         return None;
     }
@@ -2609,6 +2648,41 @@ mod tests {
             );
             assert!(outside_workspace.is_none());
         }
+    }
+
+    #[gpui::test]
+    fn resolves_absolute_and_file_url_preview_image_outside_workspace(cx: &mut App) {
+        let workspace = TempTree::new(json!({ "docs": {} }));
+        let outside_tree = TempTree::new(json!({ "demo.gif": "mock data" }));
+        let outside_image = outside_tree.path().join("demo.gif");
+        let base_directory = markdown_fixture_directory(&workspace);
+
+        for url in [
+            outside_image.display().to_string(),
+            format!("file://{}", outside_image.display()),
+        ] {
+            let resolved = resolve_preview_image(
+                &url,
+                Some(&base_directory),
+                Some(workspace.path()),
+                None,
+                None,
+                PathStyle::local(),
+                cx,
+            );
+            assert_resolved_preview_image_path(resolved, outside_image.as_path());
+        }
+
+        let missing = resolve_preview_image(
+            &format!("file://{}", outside_tree.path().join("nope.gif").display()),
+            Some(&base_directory),
+            Some(workspace.path()),
+            None,
+            None,
+            PathStyle::local(),
+            cx,
+        );
+        assert!(missing.is_none());
     }
 
     #[gpui::test]
