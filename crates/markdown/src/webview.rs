@@ -1,14 +1,12 @@
-use std::collections::HashMap;
 use std::ptr::NonNull;
 
-use gpui::{Bounds, Entity, Pixels, Window, px};
+use gpui::{Bounds, ElementId, EntityId, Pixels, Window, px};
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
 
-use crate::Markdown;
 use crate::html::html_parser::WebViewContent;
 
 struct Container(NonNull<std::ffi::c_void>);
@@ -114,81 +112,32 @@ impl Drop for NativeWebView {
     }
 }
 
-struct Slot {
-    native: NativeWebView,
-    painted_draw: u64,
-    visible: bool,
-}
-
-/// Native web views of one `Markdown`, keyed by the source offset of their element.
-#[derive(Default)]
-pub(crate) struct WebViews {
-    slots: HashMap<usize, Slot>,
-    sweep_armed: bool,
-}
-
-impl WebViews {
-    /// Returns true when the caller must arm the sweep (see [`arm_sweep`]).
-    pub(crate) fn place(
-        &mut self,
-        key: usize,
-        content: &WebViewContent,
-        window: &Window,
-        bounds: Bounds<Pixels>,
-    ) -> bool {
-        if !self.slots.contains_key(&key) {
-            let Some(native) = NativeWebView::new(window, content) else {
-                return false;
-            };
-            self.slots.insert(
-                key,
-                Slot {
-                    native,
-                    painted_draw: 0,
-                    visible: false,
-                },
-            );
-        }
-        let slot = self.slots.get_mut(&key).expect("inserted above");
-        slot.painted_draw = window.draw_count();
-        let clip = bounds.intersect(&window.content_mask().bounds);
-        slot.visible = clip.size.width > px(0.) && clip.size.height > px(0.);
-        if slot.visible {
-            slot.native.place(bounds, clip);
-        } else {
-            slot.native.hide();
-        }
-        !std::mem::replace(&mut self.sweep_armed, true)
-    }
-
-    /// Hides web views that were not painted in the latest completed draw. Returns whether any
-    /// remain visible.
-    fn sweep(&mut self, window: &Window) -> bool {
-        let last_draw = window.draw_count();
-        let mut any_visible = false;
-        for slot in self.slots.values_mut() {
-            if slot.visible && slot.painted_draw != last_draw {
-                slot.native.hide();
-                slot.visible = false;
-            }
-            any_visible |= slot.visible;
-        }
-        self.sweep_armed = any_visible;
-        any_visible
-    }
-}
-
-/// Re-runs before every frame while a web view is visible. Unmounted elements are never
-/// painted, so only a check after a draw can notice that one disappeared.
-pub(crate) fn arm_sweep(markdown: Entity<Markdown>, window: &Window) {
-    let markdown = markdown.downgrade();
-    window.on_next_frame(move |window, cx| {
-        let Some(markdown) = markdown.upgrade() else {
-            return;
-        };
-        let any_visible = markdown.update(cx, |markdown, _| markdown.webviews.sweep(window));
-        if any_visible {
-            arm_sweep(markdown, window);
-        }
-    });
+/// Paints (and lazily creates) the native web view for one element. The view lives in the
+/// element state, so it is dropped (and removed from the window) as soon as a frame no longer
+/// accesses it; frames that replay a cached view's paint keep it alive.
+pub(crate) fn paint_web_view(
+    markdown_id: EntityId,
+    key: usize,
+    content: &WebViewContent,
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+) {
+    let clip = bounds.intersect(&window.content_mask().bounds);
+    window.with_id(markdown_id.as_u64(), |window| {
+        window.with_global_id(ElementId::from(("markdown-web-view", key)), |id, window| {
+            window.with_element_state::<Option<NativeWebView>, _>(id, |state, window| {
+                let native = state
+                    .flatten()
+                    .or_else(|| NativeWebView::new(window, content));
+                if let Some(native) = &native {
+                    if clip.size.width > px(0.) && clip.size.height > px(0.) {
+                        native.place(bounds, clip);
+                    } else {
+                        native.hide();
+                    }
+                }
+                ((), native)
+            })
+        })
+    })
 }

@@ -8,11 +8,6 @@ pub mod record_id;
 mod selection;
 #[cfg(target_os = "macos")]
 mod webview;
-#[cfg(not(target_os = "macos"))]
-mod webview {
-    #[derive(Default)]
-    pub(crate) struct WebViews;
-}
 
 use base64::Engine as _;
 use gpui::EdgesRefinement;
@@ -540,7 +535,6 @@ pub struct Markdown {
     context_menu_selected_markdown: Option<SharedString>,
     search_highlights: Rc<[Range<usize>]>,
     active_search_highlight: Option<usize>,
-    webviews: webview::WebViews,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -759,7 +753,6 @@ impl Markdown {
             context_menu_selected_markdown: None,
             search_highlights: Rc::default(),
             active_search_highlight: None,
-            webviews: Default::default(),
         };
         this.parse(cx);
         this
@@ -3529,6 +3522,30 @@ impl Element for MarkdownElement {
                         continue;
                     }
                     if parse_html && let Some(tag) = inline_html::parse_inline_tag(html) {
+                        if tag.is_web_view() {
+                            if !tag.closing {
+                                let src = tag.attrs.get("src").map(String::as_str).unwrap_or("");
+                                let height = tag.attrs.get("height").map(String::as_str);
+                                let is_video = tag.name == "video";
+                                if let Some(web_view) =
+                                    html::html_parser::web_view(range.clone(), src, height, is_video)
+                                {
+                                    self.render_html_web_view(&web_view, range.start, &mut builder, cx);
+                                } else if src.starts_with("http://") || src.starts_with("https://") {
+                                    let url = SharedString::from(src.to_string());
+                                    let style = self.style.link.clone();
+                                    builder.link_depth += 1;
+                                    builder.push_link(url, range.clone());
+                                    builder.push_text_style(style);
+                                    builder.push_text(src, range.clone());
+                                    builder.pop_text_style();
+                                    builder.link_depth -= 1;
+                                } else {
+                                    builder.push_text(src, range.clone());
+                                }
+                            }
+                            continue;
+                        }
                         if tag.name == "img" {
                             let source = tag.attrs.get("src").and_then(|src| {
                                 self.image_resolver

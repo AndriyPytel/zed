@@ -594,7 +594,10 @@ pub(crate) fn parse_markdown_with_options(
                 while match parser.peek() {
                     Some((pulldown_cmark::Event::Text(_), _)) => true,
                     Some((pulldown_cmark::Event::InlineHtml(html), _)) => {
-                        parse_html && !is_br_tag(html)
+                        parse_html
+                            && !is_br_tag(html)
+                            && !crate::inline_html::parse_inline_tag(html)
+                                .is_some_and(|tag| tag.is_web_view())
                     }
                     _ => false,
                 } {
@@ -2174,6 +2177,25 @@ mod tests {
                 !has_hard_break,
                 "unrecognized inline HTML \"{input}\" should not emit HardBreak"
             );
+        }
+    }
+
+    #[test]
+    fn test_inline_web_view_tags_are_not_merged_into_text() {
+        for input in [
+            "<video src=\"http://localhost:1/a.mp4\"></video>",
+            "Here is a clip: <video src=\"http://localhost:1/a.mp4\"></video> end.",
+            "Blocked: <iframe src=\"http://example.com/\"></iframe>",
+        ] {
+            let parsed = parse_markdown_with_options(input, true, false, false);
+            let tags: Vec<&str> = parsed
+                .events
+                .iter()
+                .filter(|(_, event)| matches!(event, MarkdownEvent::InlineHtml))
+                .map(|(range, _)| &input[range.clone()])
+                .collect();
+            assert_eq!(tags.len(), 2, "{input:?}: {tags:?}");
+            assert!(tags[0].starts_with("<video") || tags[0].starts_with("<iframe"));
         }
     }
 

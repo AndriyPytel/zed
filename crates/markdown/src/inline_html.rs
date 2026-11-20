@@ -22,6 +22,10 @@ impl InlineTag {
         STYLING_TAGS.contains(&self.name.as_str())
     }
 
+    pub fn is_web_view(&self) -> bool {
+        matches!(self.name.as_str(), "iframe" | "video")
+    }
+
     pub fn is_stripped(&self) -> bool {
         STRIPPED_TAGS.contains(&self.name.as_str())
     }

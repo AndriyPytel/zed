@@ -848,35 +848,50 @@ fn extract_web_view(
     is_video: bool,
 ) -> ParsedHtmlElement {
     let src = attr_value(attrs, local_name!("src")).unwrap_or_default();
-    if !is_allowed_webview_url(&src) {
-        let links = if src.starts_with("http://") || src.starts_with("https://") {
-            vec![(0..src.len(), SharedString::from(src.clone()))]
-        } else {
-            Vec::new()
-        };
-        return ParsedHtmlElement::Paragraph(ParsedHtmlParagraph {
-            text_align: None,
-            contents: vec![HtmlParagraphChunk::Text(ParsedHtmlText {
-                source_range,
-                highlights: Vec::new(),
-                links,
-                contents: src.into(),
-            })],
-        });
+    let height = attr_value(attrs, local_name!("height"));
+    match web_view(source_range.clone(), &src, height.as_deref(), is_video) {
+        Some(web_view) => ParsedHtmlElement::WebView(web_view),
+        None => {
+            let links = if src.starts_with("http://") || src.starts_with("https://") {
+                vec![(0..src.len(), SharedString::from(src.clone()))]
+            } else {
+                Vec::new()
+            };
+            ParsedHtmlElement::Paragraph(ParsedHtmlParagraph {
+                text_align: None,
+                contents: vec![HtmlParagraphChunk::Text(ParsedHtmlText {
+                    source_range,
+                    highlights: Vec::new(),
+                    links,
+                    contents: src.into(),
+                })],
+            })
+        }
     }
+}
 
-    let height = attr_value(attrs, local_name!("height"))
+/// `None` when `src` is not allowed to be loaded in a web view.
+pub(crate) fn web_view(
+    source_range: Range<usize>,
+    src: &str,
+    height: Option<&str>,
+    is_video: bool,
+) -> Option<HtmlWebView> {
+    if !is_allowed_webview_url(src) {
+        return None;
+    }
+    let height = height
         .and_then(|height| height.trim_end_matches("px").trim().parse::<f32>().ok())
         .filter(|height| *height > 0.)
         .unwrap_or(DEFAULT_WEBVIEW_HEIGHT);
     let content = if is_video {
-        WebViewContent::InlineHtml(video_page(&src).into())
+        WebViewContent::InlineHtml(video_page(src).into())
     } else {
-        WebViewContent::Url(src.clone().into())
+        WebViewContent::Url(src.to_string().into())
     };
-    ParsedHtmlElement::WebView(HtmlWebView {
+    Some(HtmlWebView {
         source_range,
-        src: src.into(),
+        src: src.to_string().into(),
         content,
         height,
     })

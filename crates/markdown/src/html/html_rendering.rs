@@ -12,7 +12,7 @@ use crate::html::html_parser::{
     ParsedHtmlText,
 };
 #[cfg(target_os = "macos")]
-use crate::webview::arm_sweep;
+use crate::webview::paint_web_view;
 use crate::{MarkdownElement, MarkdownElementBuilder};
 
 pub(crate) struct HtmlSourceAllocator {
@@ -148,14 +148,14 @@ impl MarkdownElement {
     }
 
     #[cfg(target_os = "macos")]
-    fn render_html_web_view(
+    pub(crate) fn render_html_web_view(
         &self,
         web_view: &HtmlWebView,
         key: usize,
         builder: &mut MarkdownElementBuilder,
         cx: &App,
     ) {
-        let markdown = self.markdown.clone();
+        let markdown_id = self.markdown.entity_id();
         let content = web_view.content.clone();
         let element = div()
             .w_full()
@@ -168,13 +168,8 @@ impl MarkdownElement {
             .child(
                 canvas(
                     |_, _, _| (),
-                    move |bounds, _, window, cx| {
-                        let needs_sweep = markdown.update(cx, |markdown, _| {
-                            markdown.webviews.place(key, &content, window, bounds)
-                        });
-                        if needs_sweep {
-                            arm_sweep(markdown.clone(), window);
-                        }
+                    move |bounds, _, window, _| {
+                        paint_web_view(markdown_id, key, &content, window, bounds);
                     },
                 )
                 .size_full(),
@@ -183,7 +178,7 @@ impl MarkdownElement {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn render_html_web_view(
+    pub(crate) fn render_html_web_view(
         &self,
         web_view: &HtmlWebView,
         _key: usize,
