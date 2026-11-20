@@ -1,9 +1,12 @@
-use std::ptr::NonNull;
-
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::ptr::NonNull;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, Bounds, ElementId, Entity, Pixels, Task, Window, px};
+use block2::RcBlock;
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use raw_window_handle::{
@@ -17,6 +20,148 @@ use crate::{
 };
 
 const REPORT_HEIGHT_SCRIPT: &str = "(function(){var p=function(){window.ipc.postMessage(''+Math.ceil(document.documentElement.getBoundingClientRect().height))};addEventListener('load',p);addEventListener('DOMContentLoaded',function(){new ResizeObserver(p).observe(document.documentElement);p()})})();";
+
+const PAGE_SCRIPT: &str = "(function(){var st=document.createElement('style');st.textContent='html,body{overscroll-behavior:none}';document.documentElement.appendChild(st);if(window.top!==window)return;var last='';var r=function(){var s=document.scrollingElement||document.documentElement;var m='s'+(s.scrollTop>0?1:0)+(s.scrollTop+s.clientHeight<s.scrollHeight-1?1:0)+(s.scrollLeft>0?1:0)+(s.scrollLeft+s.clientWidth<s.scrollWidth-1?1:0);if(m!==last){last=m;window.ipc.postMessage(m)}};addEventListener('load',r);addEventListener('scroll',r,true);addEventListener('resize',r);addEventListener('DOMContentLoaded',function(){new ResizeObserver(r).observe(document.documentElement);r()})})();";
+
+const CAN_UP: u8 = 1;
+const CAN_DOWN: u8 = 2;
+const CAN_LEFT: u8 = 4;
+const CAN_RIGHT: u8 = 8;
+
+const PHASE_BEGAN: usize = 1;
+const PHASE_ENDED: usize = 8;
+const PHASE_CANCELLED: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrollTarget {
+    WebView,
+    Gpui,
+}
+
+/// Decides who gets a scroll wheel event that is over a web view. A trackpad gesture (and its
+/// momentum) keeps the target chosen when it started; a classic wheel event decides each time.
+fn route_scroll(
+    latch: &mut Option<ScrollTarget>,
+    phase: usize,
+    momentum_phase: usize,
+    delta: (f64, f64),
+    can_scroll: u8,
+) -> ScrollTarget {
+    let (dx, dy) = delta;
+    if phase == 0 && momentum_phase == 0 {
+        *latch = None;
+        return decide(dx, dy, can_scroll).unwrap_or(ScrollTarget::WebView);
+    }
+    if phase & PHASE_BEGAN != 0 {
+        *latch = None;
+    }
+    let target = match *latch {
+        Some(target) => target,
+        None => match decide(dx, dy, can_scroll) {
+            Some(target) => {
+                *latch = Some(target);
+                target
+            }
+            None => return ScrollTarget::WebView,
+        },
+    };
+    let momentum_over = momentum_phase & (PHASE_ENDED | PHASE_CANCELLED) != 0;
+    if momentum_over {
+        *latch = None;
+    }
+    target
+}
+
+fn decide(dx: f64, dy: f64, can_scroll: u8) -> Option<ScrollTarget> {
+    let needed = if dx == 0. && dy == 0. {
+        return None;
+    } else if dx.abs() > dy.abs() {
+        if dx > 0. { CAN_LEFT } else { CAN_RIGHT }
+    } else if dy > 0. {
+        CAN_UP
+    } else {
+        CAN_DOWN
+    };
+    Some(if can_scroll & needed != 0 {
+        ScrollTarget::WebView
+    } else {
+        ScrollTarget::Gpui
+    })
+}
+
+struct ScrollEntry {
+    container: *mut AnyObject,
+    parent: *mut AnyObject,
+    can_scroll: Arc<AtomicU8>,
+}
+
+thread_local! {
+    static SCROLL_ENTRIES: RefCell<Vec<ScrollEntry>> = const { RefCell::new(Vec::new()) };
+    static SCROLL_LATCH: Cell<Option<ScrollTarget>> = const { Cell::new(None) };
+    static MONITOR_INSTALLED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn install_scroll_monitor() {
+    if MONITOR_INSTALLED.replace(true) {
+        return;
+    }
+    let handler = RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
+        if forward_to_gpui(event) {
+            std::ptr::null_mut()
+        } else {
+            event
+        }
+    });
+    let scroll_wheel_mask: u64 = 1 << 22;
+    unsafe {
+        let _: *mut AnyObject = msg_send![
+            class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: scroll_wheel_mask,
+            handler: &*handler
+        ];
+    }
+    std::mem::forget(handler);
+}
+
+/// Returns true when the event was re-dispatched to the GPUI view and must be swallowed.
+fn forward_to_gpui(event: *mut AnyObject) -> bool {
+    unsafe {
+        let window: *mut AnyObject = msg_send![event, window];
+        let location: NSPoint = msg_send![event, locationInWindow];
+        let hit = SCROLL_ENTRIES.with_borrow(|entries| {
+            entries.iter().find_map(|entry| {
+                let hidden: bool = msg_send![entry.container, isHidden];
+                let entry_window: *mut AnyObject = msg_send![entry.container, window];
+                if hidden || entry_window != window {
+                    return None;
+                }
+                let local: NSPoint = msg_send![entry.container, convertPoint: location, fromView: std::ptr::null::<AnyObject>()];
+                let bounds: NSRect = msg_send![entry.container, bounds];
+                let inside = local.x >= 0.
+                    && local.y >= 0.
+                    && local.x < bounds.size.width
+                    && local.y < bounds.size.height;
+                inside.then(|| (entry.parent, entry.can_scroll.load(Ordering::Relaxed)))
+            })
+        });
+        let Some((parent, can_scroll)) = hit else {
+            SCROLL_LATCH.set(None);
+            return false;
+        };
+        let phase: usize = msg_send![event, phase];
+        let momentum_phase: usize = msg_send![event, momentumPhase];
+        let dx: f64 = msg_send![event, scrollingDeltaX];
+        let dy: f64 = msg_send![event, scrollingDeltaY];
+        let mut latch = SCROLL_LATCH.get();
+        let target = route_scroll(&mut latch, phase, momentum_phase, (dx, dy), can_scroll);
+        SCROLL_LATCH.set(latch);
+        if target == ScrollTarget::Gpui {
+            let _: () = msg_send![parent, scrollWheel: event];
+            return true;
+        }
+        false
+    }
+}
 
 struct Container(NonNull<std::ffi::c_void>);
 
@@ -32,6 +177,7 @@ struct NativeWebView {
     parent: *mut AnyObject,
     container: Retained<AnyObject>,
     webview: wry::WebView,
+    can_scroll: Arc<AtomicU8>,
     _height_task: Option<Task<()>>,
 }
 
@@ -72,16 +218,31 @@ impl NativeWebView {
                 serve_local_file(&root, &request)
             });
         }
-        let mut height_task = None;
-        if web_view.auto_height {
-            let (sender, mut receiver) = mpsc::unbounded::<f32>();
-            builder = builder
-                .with_initialization_script(REPORT_HEIGHT_SCRIPT)
-                .with_ipc_handler(move |request| {
-                    if let Ok(height) = request.body().trim().parse::<f32>() {
+        let can_scroll = Arc::new(AtomicU8::new(0));
+        let (sender, mut receiver) = mpsc::unbounded::<f32>();
+        builder = builder
+            .with_initialization_script(PAGE_SCRIPT)
+            .with_ipc_handler({
+                let can_scroll = can_scroll.clone();
+                let auto_height = web_view.auto_height;
+                move |request| {
+                    let body = request.body().trim();
+                    if let Some(flags) = body.strip_prefix('s') {
+                        let bit = |index: usize, flag: u8| {
+                            if flags.as_bytes().get(index) == Some(&b'1') { flag } else { 0 }
+                        };
+                        can_scroll.store(
+                            bit(0, CAN_UP) | bit(1, CAN_DOWN) | bit(2, CAN_LEFT) | bit(3, CAN_RIGHT),
+                            Ordering::Relaxed,
+                        );
+                    } else if auto_height && let Ok(height) = body.parse::<f32>() {
                         sender.unbounded_send(height).ok();
                     }
-                });
+                }
+            });
+        let mut height_task = None;
+        if web_view.auto_height {
+            builder = builder.with_initialization_script(REPORT_HEIGHT_SCRIPT);
             let markdown = markdown.downgrade();
             height_task = Some(window.spawn(cx, async move |cx| {
                 while let Some(height) = receiver.next().await {
@@ -104,8 +265,17 @@ impl NativeWebView {
                 return None;
             }
         };
+        install_scroll_monitor();
+        SCROLL_ENTRIES.with_borrow_mut(|entries| {
+            entries.push(ScrollEntry {
+                container: Retained::as_ptr(&container) as *mut AnyObject,
+                parent,
+                can_scroll: can_scroll.clone(),
+            })
+        });
         Some(Self {
             parent,
+            can_scroll,
             container,
             webview,
             _height_task: height_task,
@@ -170,6 +340,8 @@ fn serve_local_file(
 
 impl Drop for NativeWebView {
     fn drop(&mut self) {
+        let container = Retained::as_ptr(&self.container) as *mut AnyObject;
+        SCROLL_ENTRIES.with_borrow_mut(|entries| entries.retain(|entry| entry.container != container));
         unsafe {
             let _: () = msg_send![&*self.container, removeFromSuperview];
         }
@@ -205,4 +377,62 @@ pub(crate) fn paint_web_view(
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOWN: (f64, f64) = (0., -5.);
+    const UP: (f64, f64) = (0., 5.);
+
+    #[test]
+    fn classic_wheel_decides_every_event() {
+        let mut latch = None;
+        assert_eq!(route_scroll(&mut latch, 0, 0, DOWN, CAN_DOWN), ScrollTarget::WebView);
+        assert_eq!(route_scroll(&mut latch, 0, 0, DOWN, CAN_UP), ScrollTarget::Gpui);
+        assert_eq!(latch, None);
+    }
+
+    #[test]
+    fn unscrollable_page_goes_to_gpui() {
+        let mut latch = None;
+        assert_eq!(route_scroll(&mut latch, PHASE_BEGAN, 0, DOWN, 0), ScrollTarget::Gpui);
+    }
+
+    #[test]
+    fn horizontal_uses_dominant_axis() {
+        let mut latch = None;
+        assert_eq!(route_scroll(&mut latch, 0, 0, (-9., 2.), CAN_RIGHT), ScrollTarget::WebView);
+        assert_eq!(route_scroll(&mut latch, 0, 0, (-9., 2.), CAN_DOWN), ScrollTarget::Gpui);
+    }
+
+    #[test]
+    fn gesture_keeps_target_through_momentum() {
+        let mut latch = None;
+        assert_eq!(route_scroll(&mut latch, PHASE_BEGAN, 0, DOWN, 0), ScrollTarget::Gpui);
+        assert_eq!(route_scroll(&mut latch, 4, 0, DOWN, CAN_DOWN), ScrollTarget::Gpui);
+        assert_eq!(route_scroll(&mut latch, PHASE_ENDED, 0, (0., 0.), CAN_DOWN), ScrollTarget::Gpui);
+        assert_eq!(route_scroll(&mut latch, 0, PHASE_BEGAN, DOWN, CAN_DOWN), ScrollTarget::Gpui);
+        assert_eq!(route_scroll(&mut latch, 0, 4, DOWN, CAN_DOWN), ScrollTarget::Gpui);
+        assert_eq!(route_scroll(&mut latch, 0, PHASE_ENDED, (0., 0.), CAN_DOWN), ScrollTarget::Gpui);
+        assert_eq!(latch, None);
+    }
+
+    #[test]
+    fn webview_target_stays_when_it_hits_the_edge() {
+        let mut latch = None;
+        assert_eq!(route_scroll(&mut latch, PHASE_BEGAN, 0, DOWN, CAN_DOWN), ScrollTarget::WebView);
+        assert_eq!(route_scroll(&mut latch, 4, 0, DOWN, 0), ScrollTarget::WebView);
+        assert_eq!(route_scroll(&mut latch, PHASE_BEGAN, 0, UP, 0), ScrollTarget::Gpui);
+    }
+
+    #[test]
+    fn zero_delta_start_does_not_latch() {
+        let mut latch = None;
+        assert_eq!(route_scroll(&mut latch, PHASE_BEGAN, 0, (0., 0.), 0), ScrollTarget::WebView);
+        assert_eq!(latch, None);
+        assert_eq!(route_scroll(&mut latch, 4, 0, DOWN, 0), ScrollTarget::Gpui);
+        assert_eq!(latch, Some(ScrollTarget::Gpui));
+    }
 }
