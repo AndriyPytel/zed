@@ -14537,6 +14537,10 @@ pub(crate) fn open_link(
             }
             _ => mention,
         };
+        if let Some(abs_path) = system_open_path(&mention, workspace.read(cx).project().read(cx).is_local()) {
+            cx.open_with_system(&abs_path);
+            return;
+        }
         workspace.update(cx, |workspace, cx| match mention {
             MentionUri::File { abs_path } => {
                 open_abs_path_at_point(workspace, abs_path, None, window, cx);
@@ -14620,6 +14624,23 @@ pub(crate) fn open_link(
             workspace.open_url_or_file(&url, None, window, cx);
         });
     }
+}
+
+/// The local path of a file, selection or directory mention that Zed cannot show as a tab.
+fn system_open_path(mention: &MentionUri, is_local: bool) -> Option<PathBuf> {
+    let abs_path = match mention {
+        MentionUri::File { abs_path }
+        | MentionUri::Directory { abs_path }
+        | MentionUri::Selection {
+            abs_path: Some(abs_path),
+            ..
+        } => abs_path,
+        _ => return None,
+    };
+    (is_local
+        && markdown::path_links::classify_open_target(abs_path)
+            == markdown::path_links::OpenTarget::System)
+        .then(|| abs_path.clone())
 }
 
 fn file_link_parts(input: &str, path_style: PathStyle) -> Option<(&str, Option<&str>)> {
@@ -14738,6 +14759,27 @@ mod tests {
     use std::sync::Once;
     use util::path;
     use workspace::MultiWorkspace;
+
+    #[test]
+    fn test_system_open_path_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let text = file("a.txt", b"hello");
+        let pdf = file("a.pdf", b"%PDF\0");
+        let image = file("a.png", &[0, 1, 2]);
+        let file_mention = |abs_path: PathBuf| MentionUri::File { abs_path };
+
+        assert_eq!(system_open_path(&file_mention(text), true), None);
+        assert_eq!(system_open_path(&file_mention(image), true), None);
+        assert_eq!(system_open_path(&file_mention(pdf.clone()), true), Some(pdf.clone()));
+        assert_eq!(system_open_path(&file_mention(pdf), false), None);
+        let directory = MentionUri::Directory { abs_path: dir.path().into() };
+        assert_eq!(system_open_path(&directory, true), Some(dir.path().into()));
+    }
 
     #[test]
     fn test_reported_activity_completion_status() {
