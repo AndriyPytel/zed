@@ -1,8 +1,9 @@
 use std::{cell::RefCell, collections::HashMap, mem, ops::Range};
 
 use gpui::{DefiniteLength, FontWeight, SharedString, TextAlign, px, relative};
-use html5ever::{Attribute, LocalName, local_name};
-use markup5ever_rcdom::{Node, NodeData};
+use html5ever::serialize::{HtmlSerializer, Serialize, SerializeOpts, Serializer, TraversalScope};
+use html5ever::{Attribute, LocalName, QualName, local_name};
+use markup5ever_rcdom::{Node, NodeData, SerializableHandle};
 use pulldown_cmark::{Alignment, HeadingLevel};
 use stacksafe::stacksafe;
 
@@ -292,6 +293,15 @@ fn parse_html_node(
                 if let Some(image) = extract_image(source_range, attrs) {
                     elements.push(ParsedHtmlElement::Image(image));
                 }
+            } else if name.local == local_name!("svg") {
+                elements.push(ParsedHtmlElement::WebView(HtmlWebView {
+                    source_range,
+                    src: SharedString::default(),
+                    content: WebViewContent::InlineHtml(svg_page(name, attrs, node).into()),
+                    height: crate::DEFAULT_AUTO_WEBVIEW_HEIGHT,
+                    auto_height: true,
+                    local_root: None,
+                }));
             } else if name.local == local_name!("iframe") || name.local == local_name!("video") {
                 elements.push(extract_web_view(
                     source_range,
@@ -848,6 +858,28 @@ pub(crate) fn video_page(src: &str) -> String {
     )
 }
 
+fn svg_page(name: &QualName, attrs: &RefCell<Vec<Attribute>>, node: &Node) -> String {
+    let mut bytes = Vec::new();
+    let mut serializer = HtmlSerializer::new(&mut bytes, SerializeOpts::default());
+    let attrs = attrs.borrow();
+    serializer
+        .start_elem(
+            name.clone(),
+            attrs.iter().map(|attr| (&attr.name, &attr.value[..])),
+        )
+        .ok();
+    for child in node.children.borrow().iter() {
+        SerializableHandle::from(child.clone())
+            .serialize(&mut serializer, TraversalScope::IncludeNode)
+            .ok();
+    }
+    serializer.end_elem(name.clone()).ok();
+    format!(
+        "<body style=\"margin:0\">{}</body>",
+        String::from_utf8_lossy(&bytes)
+    )
+}
+
 fn extract_web_view(
     source_range: Range<usize>,
     attrs: &RefCell<Vec<Attribute>>,
@@ -1071,6 +1103,22 @@ mod tests {
             WebViewContent::Url("https://example.com/page".into())
         );
         assert_eq!(web_view.height, DEFAULT_WEBVIEW_HEIGHT);
+    }
+
+    #[test]
+    fn parses_svg_as_auto_height_inline_web_view() {
+        let ParsedHtmlElement::WebView(web_view) = parse_single(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"red\"/><text x=\"1\" y=\"9\">Hi</text></svg>",
+        ) else {
+            panic!("expected web view");
+        };
+        let WebViewContent::InlineHtml(page) = web_view.content else {
+            panic!("expected inline html");
+        };
+        assert!(web_view.auto_height);
+        assert!(page.contains("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" viewBox=\"0 0 10 10\">"));
+        assert!(page.contains("<circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"red\"></circle>"));
+        assert!(page.contains("<text x=\"1\" y=\"9\">Hi</text></svg>"));
     }
 
     #[test]
