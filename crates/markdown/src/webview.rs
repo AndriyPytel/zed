@@ -202,19 +202,9 @@ fn send_edit_action_to_web_view(event: *mut AnyObject) -> bool {
         if flags & (COMMAND | CONTROL | OPTION) != COMMAND {
             return false;
         }
-        let characters: *mut AnyObject = msg_send![event, charactersIgnoringModifiers];
-        if characters.is_null() {
+        let key_code: u16 = msg_send![event, keyCode];
+        let Some(action) = edit_action(edit_key(event, key_code), flags & SHIFT != 0) else {
             return false;
-        }
-        let utf8: *const std::ffi::c_char = msg_send![characters, UTF8String];
-        let action = match (std::ffi::CStr::from_ptr(utf8).to_bytes(), flags & SHIFT != 0) {
-            (b"c", false) => sel!(copy:),
-            (b"x", false) => sel!(cut:),
-            (b"v", false) => sel!(paste:),
-            (b"a", false) => sel!(selectAll:),
-            (b"z", false) => sel!(undo:),
-            (b"z", true) => sel!(redo:),
-            _ => return false,
         };
         let window: *mut AnyObject = msg_send![event, window];
         if window.is_null() {
@@ -236,6 +226,40 @@ fn send_edit_action_to_web_view(event: *mut AnyObject) -> bool {
         let _: bool = msg_send![app, sendAction: action, to: std::ptr::null::<AnyObject>(), from: std::ptr::null::<AnyObject>()];
         true
     }
+}
+
+/// The Latin letter of a shortcut key. Under a non-Latin layout (Ukrainian) the characters are
+/// Cyrillic, so fall back to the ANSI key position, as AppKit menus do.
+unsafe fn edit_key(event: *mut AnyObject, key_code: u16) -> Option<u8> {
+    let characters: *mut AnyObject = unsafe { msg_send![event, charactersIgnoringModifiers] };
+    if !characters.is_null() {
+        let utf8: *const std::ffi::c_char = unsafe { msg_send![characters, UTF8String] };
+        if let [letter] = unsafe { std::ffi::CStr::from_ptr(utf8) }.to_bytes()
+            && letter.is_ascii_alphabetic()
+        {
+            return Some(letter.to_ascii_lowercase());
+        }
+    }
+    match key_code {
+        0 => Some(b'a'),
+        6 => Some(b'z'),
+        7 => Some(b'x'),
+        8 => Some(b'c'),
+        9 => Some(b'v'),
+        _ => None,
+    }
+}
+
+fn edit_action(key: Option<u8>, shift: bool) -> Option<objc2::runtime::Sel> {
+    Some(match (key?, shift) {
+        (b'c', false) => sel!(copy:),
+        (b'x', false) => sel!(cut:),
+        (b'v', false) => sel!(paste:),
+        (b'a', false) => sel!(selectAll:),
+        (b'z', false) => sel!(undo:),
+        (b'z', true) => sel!(redo:),
+        _ => return None,
+    })
 }
 
 /// Returns true when the event was re-dispatched to the GPUI view and must be swallowed.
