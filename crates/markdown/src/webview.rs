@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, Bounds, ElementId, Entity, Pixels, Task, Window, px};
 use block2::RcBlock;
-use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject, sel};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use raw_window_handle::{
     AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
@@ -30,6 +30,7 @@ const CAN_RIGHT: u8 = 8;
 
 const LEFT_MOUSE_DOWN: usize = 1;
 const RIGHT_MOUSE_DOWN: usize = 3;
+const KEY_DOWN: usize = 10;
 const SCROLL_WHEEL: usize = 22;
 const OTHER_MOUSE_DOWN: usize = 25;
 
@@ -112,7 +113,13 @@ fn install_scroll_monitor() {
     }
     let handler = RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
         let event_type: usize = unsafe { msg_send![event, type] };
-        if event_type != SCROLL_WHEEL {
+        if event_type == KEY_DOWN {
+            if send_edit_action_to_web_view(event) {
+                std::ptr::null_mut()
+            } else {
+                event
+            }
+        } else if event_type != SCROLL_WHEEL {
             reclaim_keyboard(event);
             event
         } else if forward_to_gpui(event) {
@@ -121,7 +128,7 @@ fn install_scroll_monitor() {
             event
         }
     });
-    let mask: u64 = [SCROLL_WHEEL, LEFT_MOUSE_DOWN, RIGHT_MOUSE_DOWN, OTHER_MOUSE_DOWN]
+    let mask: u64 = [SCROLL_WHEEL, LEFT_MOUSE_DOWN, RIGHT_MOUSE_DOWN, OTHER_MOUSE_DOWN, KEY_DOWN]
         .iter()
         .fold(0, |mask, event_type| mask | 1 << event_type);
     unsafe {
@@ -180,6 +187,54 @@ fn reclaim_keyboard(event: *mut AnyObject) {
         if responder != parent {
             let _: bool = msg_send![window, makeFirstResponder: parent];
         }
+    }
+}
+
+/// WKWebView copies, pastes and selects only through the responder-chain actions that an Edit
+/// menu sends; GPUI's menu binds its own actions, so cmd-c over a focused web view did nothing.
+fn send_edit_action_to_web_view(event: *mut AnyObject) -> bool {
+    const SHIFT: usize = 1 << 17;
+    const CONTROL: usize = 1 << 18;
+    const OPTION: usize = 1 << 19;
+    const COMMAND: usize = 1 << 20;
+    unsafe {
+        let flags: usize = msg_send![event, modifierFlags];
+        if flags & (COMMAND | CONTROL | OPTION) != COMMAND {
+            return false;
+        }
+        let characters: *mut AnyObject = msg_send![event, charactersIgnoringModifiers];
+        if characters.is_null() {
+            return false;
+        }
+        let utf8: *const std::ffi::c_char = msg_send![characters, UTF8String];
+        let action = match (std::ffi::CStr::from_ptr(utf8).to_bytes(), flags & SHIFT != 0) {
+            (b"c", false) => sel!(copy:),
+            (b"x", false) => sel!(cut:),
+            (b"v", false) => sel!(paste:),
+            (b"a", false) => sel!(selectAll:),
+            (b"z", false) => sel!(undo:),
+            (b"z", true) => sel!(redo:),
+            _ => return false,
+        };
+        let window: *mut AnyObject = msg_send![event, window];
+        if window.is_null() {
+            return false;
+        }
+        let responder: *mut AnyObject = msg_send![window, firstResponder];
+        let in_web_view = !responder.is_null()
+            && msg_send![responder, isKindOfClass: class!(NSView)]
+            && SCROLL_ENTRIES.with_borrow(|entries| {
+                entries.iter().any(|entry| {
+                    let inside: bool = msg_send![responder, isDescendantOf: entry.container];
+                    inside
+                })
+            });
+        if !in_web_view {
+            return false;
+        }
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: bool = msg_send![app, sendAction: action, to: std::ptr::null::<AnyObject>(), from: std::ptr::null::<AnyObject>()];
+        true
     }
 }
 
