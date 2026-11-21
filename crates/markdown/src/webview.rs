@@ -28,6 +28,11 @@ const CAN_DOWN: u8 = 2;
 const CAN_LEFT: u8 = 4;
 const CAN_RIGHT: u8 = 8;
 
+const LEFT_MOUSE_DOWN: usize = 1;
+const RIGHT_MOUSE_DOWN: usize = 3;
+const SCROLL_WHEEL: usize = 22;
+const OTHER_MOUSE_DOWN: usize = 25;
+
 const PHASE_BEGAN: usize = 1;
 const PHASE_ENDED: usize = 8;
 const PHASE_CANCELLED: usize = 16;
@@ -106,29 +111,35 @@ fn install_scroll_monitor() {
         return;
     }
     let handler = RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
-        if forward_to_gpui(event) {
+        let event_type: usize = unsafe { msg_send![event, type] };
+        if event_type != SCROLL_WHEEL {
+            reclaim_keyboard(event);
+            event
+        } else if forward_to_gpui(event) {
             std::ptr::null_mut()
         } else {
             event
         }
     });
-    let scroll_wheel_mask: u64 = 1 << 22;
+    let mask: u64 = [SCROLL_WHEEL, LEFT_MOUSE_DOWN, RIGHT_MOUSE_DOWN, OTHER_MOUSE_DOWN]
+        .iter()
+        .fold(0, |mask, event_type| mask | 1 << event_type);
     unsafe {
         let _: *mut AnyObject = msg_send![
             class!(NSEvent),
-            addLocalMonitorForEventsMatchingMask: scroll_wheel_mask,
+            addLocalMonitorForEventsMatchingMask: mask,
             handler: &*handler
         ];
     }
     std::mem::forget(handler);
 }
 
-/// Returns true when the event was re-dispatched to the GPUI view and must be swallowed.
-fn forward_to_gpui(event: *mut AnyObject) -> bool {
+/// Finds the visible web view under the event and returns its GPUI parent view and scroll flags.
+fn web_view_under(event: *mut AnyObject) -> Option<(*mut AnyObject, u8)> {
     unsafe {
         let window: *mut AnyObject = msg_send![event, window];
         let location: NSPoint = msg_send![event, locationInWindow];
-        let hit = SCROLL_ENTRIES.with_borrow(|entries| {
+        SCROLL_ENTRIES.with_borrow(|entries| {
             entries.iter().find_map(|entry| {
                 let hidden: bool = msg_send![entry.container, isHidden];
                 let entry_window: *mut AnyObject = msg_send![entry.container, window];
@@ -143,8 +154,39 @@ fn forward_to_gpui(event: *mut AnyObject) -> bool {
                     && local.y < bounds.size.height;
                 inside.then(|| (entry.parent, entry.can_scroll.load(Ordering::Relaxed)))
             })
+        })
+    }
+}
+
+/// A click in a web view makes it the window's first responder, and the GPUI view never takes
+/// it back on its own, so keys keep going to the page (a video player eats space). A click
+/// anywhere outside the web views returns the keyboard to the GPUI view.
+fn reclaim_keyboard(event: *mut AnyObject) {
+    if web_view_under(event).is_some() {
+        return;
+    }
+    unsafe {
+        let window: *mut AnyObject = msg_send![event, window];
+        let parent = SCROLL_ENTRIES.with_borrow(|entries| {
+            entries.iter().find_map(|entry| {
+                let entry_window: *mut AnyObject = msg_send![entry.container, window];
+                (entry_window == window).then_some(entry.parent)
+            })
         });
-        let Some((parent, can_scroll)) = hit else {
+        let Some(parent) = parent else {
+            return;
+        };
+        let responder: *mut AnyObject = msg_send![window, firstResponder];
+        if responder != parent {
+            let _: bool = msg_send![window, makeFirstResponder: parent];
+        }
+    }
+}
+
+/// Returns true when the event was re-dispatched to the GPUI view and must be swallowed.
+fn forward_to_gpui(event: *mut AnyObject) -> bool {
+    unsafe {
+        let Some((parent, can_scroll)) = web_view_under(event) else {
             SCROLL_LATCH.set(None);
             return false;
         };
