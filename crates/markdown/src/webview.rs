@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use futures::{StreamExt as _, channel::mpsc};
-use gpui::{App, Bounds, ElementId, Entity, Pixels, Task, Window, px};
+use gpui::{App, Bounds, ElementId, Entity, FocusHandle, Pixels, Task, Window, px};
 use block2::RcBlock;
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject, sel};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -106,6 +106,8 @@ thread_local! {
     static SCROLL_LATCH: Cell<Option<ScrollTarget>> = const { Cell::new(None) };
     static MONITOR_INSTALLED: Cell<bool> = const { Cell::new(false) };
     static CLICKED_CONTAINER: Cell<*mut AnyObject> = const { Cell::new(std::ptr::null_mut()) };
+    static FOCUS_BEFORE_KEY: RefCell<Option<FocusHandle>> = const { RefCell::new(None) };
+    static KEYSTROKE_HOOKS_INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn install_scroll_monitor() {
@@ -229,6 +231,50 @@ fn release_unclicked_web_view(event: *mut AnyObject) {
         {
             let _: bool = msg_send![window, makeFirstResponder: parent];
         }
+    }
+}
+
+/// A shortcut that moves GPUI focus (e.g. to the chat input) means the keyboard is meant for GPUI,
+/// but such keys reach GPUI only through the responder chain, so the web view would keep it.
+fn install_keystroke_hooks(cx: &mut App) {
+    if KEYSTROKE_HOOKS_INSTALLED.replace(true) {
+        return;
+    }
+    cx.intercept_keystrokes(|_, window, cx| {
+        if !CLICKED_CONTAINER.get().is_null() {
+            FOCUS_BEFORE_KEY.set(window.focused(cx));
+        }
+    })
+    .detach();
+    cx.observe_keystrokes(|_, window, cx| {
+        let Some(before) = FOCUS_BEFORE_KEY.take() else {
+            return;
+        };
+        window.defer(cx, move |window, cx| {
+            if window.focused(cx).as_ref() != Some(&before) {
+                release_clicked_web_view(window);
+            }
+        });
+    })
+    .detach();
+}
+
+fn release_clicked_web_view(window: &Window) {
+    let Ok(RawWindowHandle::AppKit(handle)) =
+        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    else {
+        return;
+    };
+    let gpui_view = handle.ns_view.as_ptr() as *mut AnyObject;
+    let container = CLICKED_CONTAINER.get();
+    let in_window = SCROLL_ENTRIES.with_borrow(|entries| {
+        entries
+            .iter()
+            .any(|entry| entry.container == container && entry.parent == gpui_view)
+    });
+    if in_window {
+        CLICKED_CONTAINER.set(std::ptr::null_mut());
+        release_keyboard(container, gpui_view);
     }
 }
 
@@ -428,6 +474,11 @@ impl NativeWebView {
             }
         };
         install_scroll_monitor();
+        if !KEYSTROKE_HOOKS_INSTALLED.get() {
+            window
+                .spawn(cx, async |cx| cx.update(|_, cx| install_keystroke_hooks(cx)))
+                .detach();
+        }
         SCROLL_ENTRIES.with_borrow_mut(|entries| {
             entries.push(ScrollEntry {
                 container: Retained::as_ptr(&container) as *mut AnyObject,
