@@ -105,6 +105,7 @@ thread_local! {
     static SCROLL_ENTRIES: RefCell<Vec<ScrollEntry>> = const { RefCell::new(Vec::new()) };
     static SCROLL_LATCH: Cell<Option<ScrollTarget>> = const { Cell::new(None) };
     static MONITOR_INSTALLED: Cell<bool> = const { Cell::new(false) };
+    static CLICKED_CONTAINER: Cell<*mut AnyObject> = const { Cell::new(std::ptr::null_mut()) };
 }
 
 fn install_scroll_monitor() {
@@ -114,6 +115,7 @@ fn install_scroll_monitor() {
     let handler = RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
         let event_type: usize = unsafe { msg_send![event, type] };
         if event_type == KEY_DOWN {
+            release_unclicked_web_view(event);
             if send_edit_action_to_web_view(event) {
                 std::ptr::null_mut()
             } else {
@@ -141,8 +143,9 @@ fn install_scroll_monitor() {
     std::mem::forget(handler);
 }
 
-/// Finds the visible web view under the event and returns its GPUI parent view and scroll flags.
-fn web_view_under(event: *mut AnyObject) -> Option<(*mut AnyObject, u8)> {
+/// Finds the visible web view under the event and returns its container, GPUI parent view and
+/// scroll flags.
+fn web_view_under(event: *mut AnyObject) -> Option<(*mut AnyObject, *mut AnyObject, u8)> {
     unsafe {
         let window: *mut AnyObject = msg_send![event, window];
         let location: NSPoint = msg_send![event, locationInWindow];
@@ -159,7 +162,10 @@ fn web_view_under(event: *mut AnyObject) -> Option<(*mut AnyObject, u8)> {
                     && local.y >= 0.
                     && local.x < bounds.size.width
                     && local.y < bounds.size.height;
-                inside.then(|| (entry.parent, entry.can_scroll.load(Ordering::Relaxed)))
+                inside.then(|| {
+                    let can_scroll = entry.can_scroll.load(Ordering::Relaxed);
+                    (entry.container, entry.parent, can_scroll)
+                })
             })
         })
     }
@@ -169,9 +175,11 @@ fn web_view_under(event: *mut AnyObject) -> Option<(*mut AnyObject, u8)> {
 /// it back on its own, so keys keep going to the page (a video player eats space). A click
 /// anywhere outside the web views returns the keyboard to the GPUI view.
 fn reclaim_keyboard(event: *mut AnyObject) {
-    if web_view_under(event).is_some() {
+    if let Some((container, _, _)) = web_view_under(event) {
+        CLICKED_CONTAINER.set(container);
         return;
     }
+    CLICKED_CONTAINER.set(std::ptr::null_mut());
     unsafe {
         let window: *mut AnyObject = msg_send![event, window];
         let parent = SCROLL_ENTRIES.with_borrow(|entries| {
@@ -185,6 +193,51 @@ fn reclaim_keyboard(event: *mut AnyObject) {
         };
         let responder: *mut AnyObject = msg_send![window, firstResponder];
         if responder != parent {
+            let _: bool = msg_send![window, makeFirstResponder: parent];
+        }
+    }
+}
+
+/// The container and GPUI parent of the web view that holds the window's first responder.
+fn focused_web_view(window: *mut AnyObject) -> Option<(*mut AnyObject, *mut AnyObject)> {
+    if window.is_null() {
+        return None;
+    }
+    unsafe {
+        let responder: *mut AnyObject = msg_send![window, firstResponder];
+        let is_view: bool = !responder.is_null() && msg_send![responder, isKindOfClass: class!(NSView)];
+        if !is_view {
+            return None;
+        }
+        SCROLL_ENTRIES.with_borrow(|entries| {
+            entries.iter().find_map(|entry| {
+                let inside: bool = msg_send![responder, isDescendantOf: entry.container];
+                inside.then_some((entry.container, entry.parent))
+            })
+        })
+    }
+}
+
+/// A page can focus itself (`element.focus()` on load), which makes its web view first
+/// responder without a click; WebKit then sees every key before GPUI (it eats Backspace,
+/// space, arrows). Only the web view the user last clicked keeps the keyboard.
+fn release_unclicked_web_view(event: *mut AnyObject) {
+    unsafe {
+        let window: *mut AnyObject = msg_send![event, window];
+        if let Some((container, parent)) = focused_web_view(window)
+            && container != CLICKED_CONTAINER.get()
+        {
+            let _: bool = msg_send![window, makeFirstResponder: parent];
+        }
+    }
+}
+
+/// Hiding or removing the view that is first responder leaves the window itself as first
+/// responder, which beeps on every key; hand the keyboard back to GPUI first.
+fn release_keyboard(container: *mut AnyObject, parent: *mut AnyObject) {
+    unsafe {
+        let window: *mut AnyObject = msg_send![container, window];
+        if focused_web_view(window).is_some_and(|(focused, _)| focused == container) {
             let _: bool = msg_send![window, makeFirstResponder: parent];
         }
     }
@@ -207,19 +260,7 @@ fn send_edit_action_to_web_view(event: *mut AnyObject) -> bool {
             return false;
         };
         let window: *mut AnyObject = msg_send![event, window];
-        if window.is_null() {
-            return false;
-        }
-        let responder: *mut AnyObject = msg_send![window, firstResponder];
-        let in_web_view = !responder.is_null()
-            && msg_send![responder, isKindOfClass: class!(NSView)]
-            && SCROLL_ENTRIES.with_borrow(|entries| {
-                entries.iter().any(|entry| {
-                    let inside: bool = msg_send![responder, isDescendantOf: entry.container];
-                    inside
-                })
-            });
-        if !in_web_view {
+        if focused_web_view(window).is_none() {
             return false;
         }
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -265,7 +306,7 @@ fn edit_action(key: Option<u8>, shift: bool) -> Option<objc2::runtime::Sel> {
 /// Returns true when the event was re-dispatched to the GPUI view and must be swallowed.
 fn forward_to_gpui(event: *mut AnyObject) -> bool {
     unsafe {
-        let Some((parent, can_scroll)) = web_view_under(event) else {
+        let Some((_, parent, can_scroll)) = web_view_under(event) else {
             SCROLL_LATCH.set(None);
             return false;
         };
@@ -404,6 +445,7 @@ impl NativeWebView {
     }
 
     fn hide(&self) {
+        release_keyboard(Retained::as_ptr(&self.container) as *mut AnyObject, self.parent);
         unsafe {
             let _: () = msg_send![&*self.container, setHidden: true];
         }
@@ -462,6 +504,10 @@ fn serve_local_file(
 impl Drop for NativeWebView {
     fn drop(&mut self) {
         let container = Retained::as_ptr(&self.container) as *mut AnyObject;
+        release_keyboard(container, self.parent);
+        if CLICKED_CONTAINER.get() == container {
+            CLICKED_CONTAINER.set(std::ptr::null_mut());
+        }
         SCROLL_ENTRIES.with_borrow_mut(|entries| entries.retain(|entry| entry.container != container));
         unsafe {
             let _: () = msg_send![&*self.container, removeFromSuperview];
