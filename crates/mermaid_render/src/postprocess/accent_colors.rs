@@ -9,6 +9,8 @@ mod class_diagram;
 mod mindmap;
 mod sequence_diagram;
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
@@ -259,6 +261,7 @@ struct AccentColors<'theme, I> {
     inner: I,
     theme: &'theme MermaidTheme,
     handler: Handler,
+    styled_nodes: HashSet<usize>,
     in_legend: bool,
     legend_color_idx: usize,
     in_plot: bool,
@@ -366,14 +369,23 @@ impl<'a, 'theme, I: Iterator<Item = Result<Event<'a>>>> Iterator for AccentColor
                     let count = self.theme.accent_colors.len();
                     self.handler = match diagram_type {
                         DiagramType::Flowchart => {
-                            Handler::Flowchart(class_diagram::ClassDiagramAccents::new(count))
+                            Handler::Flowchart(class_diagram::ClassDiagramAccents::new(
+                                count,
+                                self.styled_nodes.clone(),
+                            ))
                         }
                         DiagramType::Mindmap => Handler::Mindmap(mindmap::MindmapAccents::new()),
                         DiagramType::ClassDiagram => {
-                            Handler::ClassDiagram(class_diagram::ClassDiagramAccents::new(count))
+                            Handler::ClassDiagram(class_diagram::ClassDiagramAccents::new(
+                                count,
+                                self.styled_nodes.clone(),
+                            ))
                         }
                         DiagramType::StateDiagram => {
-                            Handler::StateDiagram(class_diagram::ClassDiagramAccents::new(count))
+                            Handler::StateDiagram(class_diagram::ClassDiagramAccents::new(
+                                count,
+                                self.styled_nodes.clone(),
+                            ))
                         }
                         DiagramType::SequenceDiagram => {
                             Handler::Sequence(sequence_diagram::SequenceDiagramAccents::new(count))
@@ -404,10 +416,14 @@ pub(super) fn process<'a, 'theme>(
     events: impl Iterator<Item = Result<Event<'a>>>,
     theme: &'theme MermaidTheme,
 ) -> impl Iterator<Item = Result<Event<'a>>> {
+    let events: Vec<Result<Event<'a>>> = events.collect();
+    let ok_events: Vec<Event<'a>> = events.iter().flatten().cloned().collect();
+    let styled_nodes = class_diagram::user_styled_nodes(&ok_events);
     AccentColors {
-        inner: events,
+        inner: events.into_iter(),
         theme,
         handler: Handler::Pending,
+        styled_nodes,
         in_legend: false,
         legend_color_idx: 0,
         in_plot: false,

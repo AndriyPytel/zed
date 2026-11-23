@@ -383,7 +383,7 @@ fn build_mermaid_theme(cx: &Context<Markdown>) -> mermaid_render::MermaidTheme {
         primary_border_color: colors.border,
         secondary_color: colors.element_background,
         tertiary_color: colors.ghost_element_hover,
-        line_color: colors.border,
+        line_color: colors.text_muted,
         text_color: colors.text,
         edge_label_background: colors.editor_background,
         cluster_background: colors.panel_background,
@@ -426,6 +426,31 @@ fn parse_mermaid_info(info: &str) -> Option<u32> {
     )
 }
 
+/// Skips a leading YAML frontmatter block and `%%` directive/comment lines, which
+/// merman parses itself, so the diagram keyword decides the type.
+fn skip_preamble(source: &str) -> &str {
+    let mut rest = source.trim_start();
+    if let Some((first_line, body)) = rest.split_once('\n')
+        && first_line.trim_end() == "---"
+    {
+        let mut remaining = body;
+        while let Some((line, tail)) = remaining.split_once('\n') {
+            remaining = tail;
+            if line.trim_end() == "---" {
+                rest = remaining.trim_start();
+                break;
+            }
+        }
+    }
+    while rest.starts_with("%%") {
+        rest = match rest.split_once('\n') {
+            Some((_, tail)) => tail.trim_start(),
+            None => "",
+        };
+    }
+    rest
+}
+
 /// We deliberately block rendering of some diagram types, even though `merman`
 /// supports them, because we have not yet written custom CSS to ensure text is
 /// readable.
@@ -448,7 +473,7 @@ fn is_supported_diagram_type(source: &str) -> bool {
         "xychart-beta",
         "journey",
     ];
-    let first_token = source
+    let first_token = skip_preamble(source)
         .trim_start()
         .split(|c: char| c.is_whitespace() || c == '\n')
         .next()
@@ -1201,6 +1226,25 @@ mod tests {
             diagram.contents.contents.contains("flowchart"),
             "The extracted diagram should be the flowchart"
         );
+    }
+
+    #[test]
+    fn test_supported_diagram_type_skips_preamble() {
+        assert!(super::is_supported_diagram_type(
+            "---\nconfig:\n  flowchart:\n    curve: linear\n---\nflowchart LR\n  A --> B"
+        ));
+        assert!(super::is_supported_diagram_type(
+            "%%{init: {\"flowchart\": {\"curve\": \"linear\"}}}%%\nflowchart LR\n  A --> B"
+        ));
+        assert!(super::is_supported_diagram_type(
+            "%% note\n%%{init: {}}%%\ngraph TD\n A-->B"
+        ));
+        assert!(!super::is_supported_diagram_type(
+            "---\ntitle: x\n---\nsankey-beta\na,b,1"
+        ));
+        assert!(!super::is_supported_diagram_type(
+            "---\nnever closed\nflowchart LR"
+        ));
     }
 
     #[gpui::test]

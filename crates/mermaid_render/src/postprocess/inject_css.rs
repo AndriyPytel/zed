@@ -446,10 +446,10 @@ fn build_injected_css(theme: &MermaidTheme, svg_id: &str) -> String {
         .entityBox {{ fill: {primary}; stroke: {border}; }}
         .node .row-rect-odd path {{ fill: {er_odd} !important; }}
         .node .row-rect-even path {{ fill: {er_even} !important; }}
-        .edge-thickness-normal {{ stroke-width: 1px; }}
+        .edge-thickness-normal {{ stroke-width: 1.5px; }}
         .relation {{ stroke: {line}; stroke-width: 1; fill: none; }}
         .edgePaths path {{ fill: none; }}
-        .marker {{ fill: {line} !important; stroke: {line} !important; }}
+        .marker {{ fill: {line}; stroke: {line}; }}
         .marker.er {{ fill: none !important; stroke: {line} !important; }}
         .composition {{ fill: {line} !important; stroke: {line} !important; stroke-width: 1; }}
         .extension {{ fill: transparent !important; stroke: {line} !important; stroke-width: 1; }}

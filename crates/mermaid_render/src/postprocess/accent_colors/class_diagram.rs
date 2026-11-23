@@ -1,14 +1,75 @@
+use std::collections::HashSet;
+
 use anyhow::Result;
 use quick_xml::XmlVersion;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 
 use super::{
     AccentStackEntry, NodeTracker, accent_class_name, add_class, add_to_event,
     is_foreign_object_fallback_group, parse_translate,
 };
 
+/// Ordinals (in document order) of node groups whose shapes carry an inline
+/// `fill`/`stroke`, i.e. nodes the author styled with `classDef`/`style`/`:::`.
+pub(super) fn user_styled_nodes(events: &[Event<'_>]) -> HashSet<usize> {
+    let mut styled = HashSet::new();
+    let mut ordinal = 0;
+    let mut stack: Vec<Option<usize>> = Vec::new();
+    for event in events {
+        match event {
+            Event::Start(e) if e.name().as_ref() == b"g" => {
+                let node = is_node_group(e).then(|| {
+                    ordinal += 1;
+                    ordinal - 1
+                });
+                stack.push(node);
+            }
+            Event::End(e) if e.name().as_ref() == b"g" => {
+                stack.pop();
+            }
+            Event::Start(e) | Event::Empty(e)
+                if matches!(
+                    e.name().as_ref(),
+                    b"rect" | b"path" | b"circle" | b"polygon" | b"ellipse"
+                ) && has_inline_paint(e) =>
+            {
+                if let Some(Some(node)) = stack.iter().rev().find(|node| node.is_some()) {
+                    styled.insert(*node);
+                }
+            }
+            _ => {}
+        }
+    }
+    styled
+}
+
+fn is_node_group(e: &BytesStart<'_>) -> bool {
+    if is_foreign_object_fallback_group(e).unwrap_or(false) {
+        return false;
+    }
+    e.try_get_attribute("class")
+        .ok()
+        .flatten()
+        .and_then(|class| class.normalized_value(XmlVersion::Implicit1_0).ok())
+        .is_some_and(|class| {
+            class
+                .split_whitespace()
+                .any(|token| token == "node" || token == "stateGroup")
+        })
+}
+
+fn has_inline_paint(e: &BytesStart<'_>) -> bool {
+    e.try_get_attribute("style")
+        .ok()
+        .flatten()
+        .and_then(|style| style.normalized_value(XmlVersion::Implicit1_0).ok())
+        .is_some_and(|style| style.contains("fill") || style.contains("stroke"))
+}
+
 pub(crate) struct ClassDiagramAccents {
     accent_count: usize,
+    styled_nodes: HashSet<usize>,
+    node_ordinal: usize,
     accent_g_stack: Vec<AccentStackEntry>,
     node_counter: usize,
     nodes: NodeTracker,
@@ -16,9 +77,11 @@ pub(crate) struct ClassDiagramAccents {
 }
 
 impl ClassDiagramAccents {
-    pub(super) fn new(accent_count: usize) -> Self {
+    pub(super) fn new(accent_count: usize, styled_nodes: HashSet<usize>) -> Self {
         Self {
             accent_count,
+            styled_nodes,
+            node_ordinal: 0,
             accent_g_stack: Vec::new(),
             node_counter: 0,
             nodes: NodeTracker::default(),
@@ -38,16 +101,13 @@ impl ClassDiagramAccents {
                     return Ok(event);
                 }
 
-                let is_node = if let Some(class_attr) = e.try_get_attribute("class")? {
-                    let class = class_attr.normalized_value(XmlVersion::Implicit1_0)?;
-                    class
-                        .split_whitespace()
-                        .any(|token| token == "node" || token == "stateGroup")
-                } else {
-                    false
+                let is_node = is_node_group(e);
+                let is_user_styled = is_node && {
+                    self.node_ordinal += 1;
+                    self.styled_nodes.contains(&(self.node_ordinal - 1))
                 };
 
-                if is_node {
+                if is_node && !is_user_styled {
                     let accent_idx = self.node_counter % self.accent_count;
                     self.node_counter += 1;
 
