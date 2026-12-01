@@ -21,7 +21,7 @@ use crate::{
 
 const REPORT_HEIGHT_SCRIPT: &str = "(function(){var p=function(){window.ipc.postMessage(''+Math.ceil(document.documentElement.getBoundingClientRect().height))};addEventListener('load',p);addEventListener('DOMContentLoaded',function(){new ResizeObserver(p).observe(document.documentElement);p()})})();";
 
-const PAGE_SCRIPT: &str = "(function(){var st=document.createElement('style');st.textContent='html,body{overscroll-behavior:none}';document.documentElement.appendChild(st);if(window.top!==window)return;var last='';var r=function(){var s=document.scrollingElement||document.documentElement;var m='s'+(s.scrollTop>0?1:0)+(s.scrollTop+s.clientHeight<s.scrollHeight-1?1:0)+(s.scrollLeft>0?1:0)+(s.scrollLeft+s.clientWidth<s.scrollWidth-1?1:0);if(m!==last){last=m;window.ipc.postMessage(m)}};addEventListener('load',r);addEventListener('scroll',r,true);addEventListener('resize',r);addEventListener('DOMContentLoaded',function(){new ResizeObserver(r).observe(document.documentElement);r()})})();";
+const PAGE_SCRIPT: &str = "(function(){var st=document.createElement('style');st.textContent='html,body{overscroll-behavior:none}';document.documentElement.appendChild(st);if(window.top!==window)return;addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(e.defaultPrevented||!a)return;var u=new URL(a.href,location.href);if(u.protocol==='mailto:'||/^https?:$/.test(u.protocol)&&u.origin!==location.origin){e.preventDefault();window.ipc.postMessage('o'+u.href)}});var hover=null,last='';var bits=function(e,x,y){var m=0;if(y){if(e.scrollTop>0)m|=1;if(e.scrollTop+e.clientHeight<e.scrollHeight-1)m|=2}if(x){if(e.scrollLeft>0)m|=4;if(e.scrollLeft+e.clientWidth<e.scrollWidth-1)m|=8}return m};var r=function(){var s=document.scrollingElement||document.documentElement;var m=bits(s,1,1);for(var e=hover;e&&e!==s&&e.nodeType===1;e=e.parentElement){var c=getComputedStyle(e);m|=bits(e,/auto|scroll/.test(c.overflowX),/auto|scroll/.test(c.overflowY))}var t='s'+m;if(t!==last){last=t;window.ipc.postMessage(t)}};addEventListener('mousemove',function(e){if(e.target!==hover){hover=e.target;r()}},true);addEventListener('load',r);addEventListener('scroll',r,true);addEventListener('resize',r);addEventListener('DOMContentLoaded',function(){new ResizeObserver(r).observe(document.documentElement);r()})})();";
 
 const CAN_UP: u8 = 1;
 const CAN_DOWN: u8 = 2;
@@ -343,19 +343,19 @@ impl NativeWebView {
         let (sender, mut receiver) = mpsc::unbounded::<f32>();
         builder = builder
             .with_initialization_script(PAGE_SCRIPT)
+            .with_new_window_req_handler(|url, _| {
+                open_in_browser(&url);
+                wry::NewWindowResponse::Deny
+            })
             .with_ipc_handler({
                 let can_scroll = can_scroll.clone();
                 let auto_height = web_view.auto_height;
                 move |request| {
                     let body = request.body().trim();
                     if let Some(flags) = body.strip_prefix('s') {
-                        let bit = |index: usize, flag: u8| {
-                            if flags.as_bytes().get(index) == Some(&b'1') { flag } else { 0 }
-                        };
-                        can_scroll.store(
-                            bit(0, CAN_UP) | bit(1, CAN_DOWN) | bit(2, CAN_LEFT) | bit(3, CAN_RIGHT),
-                            Ordering::Relaxed,
-                        );
+                        can_scroll.store(flags.parse().unwrap_or(0), Ordering::Relaxed);
+                    } else if let Some(url) = body.strip_prefix('o') {
+                        open_in_browser(url);
                     } else if auto_height && let Ok(height) = body.parse::<f32>() {
                         sender.unbounded_send(height).ok();
                     }
@@ -438,6 +438,21 @@ impl NativeWebView {
             )
             .into(),
         });
+    }
+}
+
+fn open_in_browser(url: &str) {
+    let Ok(url) = std::ffi::CString::new(url) else {
+        return;
+    };
+    unsafe {
+        let string: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: url.as_ptr()];
+        let url: *mut AnyObject = msg_send![class!(NSURL), URLWithString: string];
+        if url.is_null() {
+            return;
+        }
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let _: bool = msg_send![workspace, openURL: url];
     }
 }
 
